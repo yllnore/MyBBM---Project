@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,7 +72,6 @@ fun MainAppScreen(viewModel: BbmViewModel) {
             AppScreen.HOME -> {
                 HomeScreen(
                     viewModel = viewModel,
-                    onNavigateToResult = { viewModel.navigateTo(AppScreen.RESULT) },
                     onNavigateToSettings = { viewModel.navigateTo(AppScreen.SETTINGS) },
                     onNavigateToHistory = { viewModel.navigateTo(AppScreen.HISTORI) },
                     onNavigateToVehicles = { viewModel.navigateTo(AppScreen.VEHICLES) },
@@ -229,7 +229,7 @@ fun MainAppScreen(viewModel: BbmViewModel) {
             )
         }
 
-        // 3. Floating Toast Notifications (Hanya untuk aksi CRUD / notifikasi eksplisit)
+        // 3. Floating Toast Notifications (CRUD di bawah, pesan lainnya di atas agar tidak tertutup keyboard)
         if (toastMessage != null) {
             val message = toastMessage.orEmpty()
             if (message.contains("tambah", ignoreCase = true) ||
@@ -247,6 +247,16 @@ fun MainAppScreen(viewModel: BbmViewModel) {
                     } else {
                         SuccessToast(onCloseClick = { viewModel.clearToast() })
                     }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .padding(top = 16.dp, start = 24.dp, end = 24.dp),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    InfoToast(message = message, onCloseClick = { viewModel.clearToast() })
                 }
             }
         }

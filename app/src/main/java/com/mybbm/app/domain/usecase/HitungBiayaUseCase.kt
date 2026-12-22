@@ -30,7 +30,7 @@ class HitungBiayaUseCase(
     ): Output {
         val routeData: RouteData = routeRepository.getDrivingRoute(origin, destination)
         val fuelNeeded = FuelCalculator.calculateFuelNeeded(routeData.distanceKm, fuelEfficiencyKmPerL)
-        val totalCost = FuelCalculator.calculateTotalCost(fuelNeeded, pricePerLiter)
+        val totalCost = FuelCalculator.calculateTripCost(routeData.distanceKm, fuelEfficiencyKmPerL, pricePerLiter)
 
         return Output(
             distanceKm = routeData.distanceKm,

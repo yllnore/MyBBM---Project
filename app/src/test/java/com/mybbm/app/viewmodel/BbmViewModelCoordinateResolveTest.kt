@@ -1,14 +1,22 @@
 package com.mybbm.app.viewmodel
 
 import com.mybbm.app.data.remote.location.LocationRepository
+import com.mybbm.app.domain.model.FuelModel
 import com.mybbm.app.domain.model.LatLng
 import com.mybbm.app.domain.model.LocationSearchResult
+import com.mybbm.app.domain.model.VehicleModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.math.BigDecimal
 import java.util.concurrent.atomic.AtomicInteger
 
 class BbmViewModelCoordinateResolveTest {
@@ -21,7 +29,6 @@ class BbmViewModelCoordinateResolveTest {
         val resolved = BbmViewModel.resolveCoordinateSmart(
             query = "Bandara APT Pranoto",
             existingCoord = existing,
-            isOrigin = true,
             cachedResults = emptyList(),
             searchLocations = {
                 searchCalls.incrementAndGet()
@@ -48,7 +55,6 @@ class BbmViewModelCoordinateResolveTest {
         val resolved = BbmViewModel.resolveCoordinateSmart(
             query = "Bandara APT Pranoto",
             existingCoord = null,
-            isOrigin = true,
             cachedResults = cached,
             searchLocations = {
                 searchCalls.incrementAndGet()
@@ -56,7 +62,7 @@ class BbmViewModelCoordinateResolveTest {
             }
         )
 
-        assertEquals(-0.291389, resolved.lat, 0.0001)
+        assertEquals(-0.291389, resolved!!.lat, 0.0001)
         assertEquals(117.251944, resolved.lng, 0.0001)
         assertEquals(0, searchCalls.get())
     }
@@ -71,12 +77,11 @@ class BbmViewModelCoordinateResolveTest {
         val resolved = BbmViewModel.resolveCoordinateSmart(
             query = "Bandara APT Pranoto",
             existingCoord = null,
-            isOrigin = true,
             cachedResults = emptyList(),
             searchLocations = { offlineLocationRepo.searchLocation(it) }
         )
 
-        assertEquals(-0.291389, resolved.lat, 0.0001)
+        assertEquals(-0.291389, resolved!!.lat, 0.0001)
         assertEquals(117.251944, resolved.lng, 0.0001)
         assertFalse(
             "Tidak boleh jatuh ke default Samarinda (-0.502106)",
@@ -89,21 +94,52 @@ class BbmViewModelCoordinateResolveTest {
         val resolvedOrigin = BbmViewModel.resolveCoordinateSmart(
             query = "Bontang",
             existingCoord = null,
-            isOrigin = true,
             cachedResults = emptyList(),
             searchLocations = { throw IOException("Timeout") }
         )
-        val resolvedDefaultDest = BbmViewModel.resolveCoordinateSmart(
+        val unknown = BbmViewModel.resolveCoordinateSmart(
             query = "Lokasi Tidak Dikenal XYZ",
             existingCoord = null,
-            isOrigin = false,
             cachedResults = emptyList(),
             searchLocations = { emptyList() }
         )
 
-        assertEquals(0.133333, resolvedOrigin.lat, 0.0001)
+        assertEquals(0.133333, resolvedOrigin!!.lat, 0.0001)
         assertEquals(117.500000, resolvedOrigin.lng, 0.0001)
-        assertEquals(-1.265386, resolvedDefaultDest.lat, 0.0001)
-        assertEquals(116.831200, resolvedDefaultDest.lng, 0.0001)
+        assertNull("Lokasi tidak dikenal tidak boleh ditebak", unknown)
+    }
+
+    @Test
+    fun resolveStaticCoordinate_onlyMatchesWholePlaceName() {
+        assertNotNull(BbmViewModel.resolveStaticCoordinate("Kota Balikpapan"))
+        assertEquals(-0.525, BbmViewModel.resolveStaticCoordinate("Samarinda Seberang")!!.lat, 0.0001)
+        assertNull(BbmViewModel.resolveStaticCoordinate("Jalan Balikpapan, Jakarta"))
+        assertNull(BbmViewModel.resolveStaticCoordinate(""))
+    }
+
+    @Test
+    fun resolveCoordinateSmart_propagatesCancellation() {
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                BbmViewModel.resolveCoordinateSmart(
+                    query = "Bontang",
+                    existingCoord = null,
+                    cachedResults = emptyList(),
+                    searchLocations = { throw CancellationException("dibatalkan") }
+                )
+            }
+        }
+    }
+
+    @Test
+    fun tripInputError_requiresEveryFieldAndNeverSubstitutes() {
+        val vehicle = VehicleModel("v", "HONDA BEAT", "Motor", BigDecimal("60"))
+        val fuel = FuelModel("f", "PERTALITE", BigDecimal("10000"))
+
+        assertTrue(BbmViewModel.tripInputError(" ", "B", vehicle, fuel)!!.contains("lokasi awal"))
+        assertTrue(BbmViewModel.tripInputError("A", "", vehicle, fuel)!!.contains("lokasi tujuan"))
+        assertTrue(BbmViewModel.tripInputError("A", "B", null, fuel)!!.contains("kendaraan"))
+        assertTrue(BbmViewModel.tripInputError("A", "B", vehicle, null)!!.contains("BBM"))
+        assertNull(BbmViewModel.tripInputError("A", "B", vehicle, fuel))
     }
 }

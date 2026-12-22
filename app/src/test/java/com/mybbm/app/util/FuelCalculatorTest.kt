@@ -23,6 +23,16 @@ class FuelCalculatorTest {
     }
 
     @Test
+    fun testCalculateTripCost_roundsOnlyOnce() {
+        val beat = BigDecimal("60")
+        val pertalite = BigDecimal("10000")
+        assertEquals(BigDecimal("42"), FuelCalculator.calculateTripCost(BigDecimal("0.25"), beat, pertalite))
+        assertEquals(BigDecimal("167"), FuelCalculator.calculateTripCost(BigDecimal("1"), beat, pertalite))
+        assertEquals(BigDecimal("833"), FuelCalculator.calculateTripCost(BigDecimal("5"), beat, pertalite))
+        assertEquals(BigDecimal.ZERO, FuelCalculator.calculateTripCost(BigDecimal("5"), BigDecimal.ZERO, pertalite))
+    }
+
+    @Test
     fun testInvalidEfficiency() {
         val liters = FuelCalculator.calculateFuelNeeded(BigDecimal("120.0"), BigDecimal.ZERO)
         assertEquals(BigDecimal.ZERO, liters)

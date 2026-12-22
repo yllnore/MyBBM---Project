@@ -27,6 +27,7 @@ import com.mybbm.app.domain.usecase.HitungBiayaUseCase
 import com.mybbm.app.util.DeviceLocationHelper
 import com.mybbm.app.util.FuelIconResolver
 import com.mybbm.app.widget.TripCalculatorWidgetProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -173,6 +174,16 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
     private var spbuFetchJob: Job? = null
     private var originResolveJob: Job? = null
     private var destResolveJob: Job? = null
+    private var calculationJob: Job? = null
+
+    // True selama lokasi dari form sedang dicari sebelum layar hasil dibuka
+    private val _isCalculating = MutableStateFlow(false)
+    val isCalculating: StateFlow<Boolean> = _isCalculating.asStateFlow()
+
+    private fun cancelCalculation() {
+        calculationJob?.cancel()
+        _isCalculating.value = false
+    }
 
     // Calculation Result
     private val _calculationResult = MutableStateFlow<CalculationResult?>(null)
@@ -404,6 +415,7 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
      * memulai dari awal saat kembali ke beranda.
      */
     fun resetTripForm() {
+        cancelCalculation()
         spbuFetchJob?.cancel()
         originResolveJob?.cancel()
         destResolveJob?.cancel()
@@ -449,7 +461,6 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
             val resolved = resolveCoordinateSmart(
                 query = trimmed,
                 existingCoord = null,
-                isOrigin = true,
                 cachedResults = cachedSnapshot
             )
             if (_origin.value.trim() == trimmed) {
@@ -519,7 +530,6 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
             val resolved = resolveCoordinateSmart(
                 query = trimmed,
                 existingCoord = null,
-                isOrigin = false,
                 cachedResults = cachedSnapshot
             )
             if (_destination.value.trim() == trimmed) {
@@ -706,12 +716,10 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun resolveCoordinateSmart(
         query: String,
         existingCoord: LatLng?,
-        isOrigin: Boolean,
         cachedResults: List<LocationSearchResult> = _searchResults.value
-    ): LatLng = resolveCoordinateSmart(
+    ): LatLng? = resolveCoordinateSmart(
         query = query,
         existingCoord = existingCoord,
-        isOrigin = isOrigin,
         cachedResults = cachedResults,
         searchLocations = { locationRepository.searchLocation(it) }
     )
@@ -719,10 +727,20 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * Menjalankan kalkulasi rute via OSRM API dan menghitung estimasi biaya BBM.
      * Hasil kalkulasi disimpan ke Room Database (Offline RiwayatEntity).
+     *
+     * Jika input belum lengkap atau lokasi tidak ditemukan, pengguna tetap di beranda
+     * dan mendapat pesan; tidak ada nilai pengganti yang dipakai diam-diam.
      */
     fun calculateTripCost() {
-        val vehicle = _selectedVehicle.value ?: vehicles.value.firstOrNull() ?: VehicleModel("1", "KENDARAAN", "Mobil", BigDecimal("15.0"))
-        val fuel = _selectedFuel.value ?: fuels.value.firstOrNull() ?: FuelModel("1", "BBM", BigDecimal("10000"))
+        if (_isCalculating.value) return
+
+        val vehicle = _selectedVehicle.value
+        val fuel = _selectedFuel.value
+        val inputError = tripInputError(_origin.value, _destination.value, vehicle, fuel)
+        if (inputError != null || vehicle == null || fuel == null) {
+            inputError?.let { showToast(it) }
+            return
+        }
 
         val originQuery = _origin.value
         val destQuery = _destination.value
@@ -733,13 +751,35 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
         originResolveJob?.cancel()
         destResolveJob?.cancel()
         spbuFetchJob?.cancel()
+        cancelCalculation()
         _calculationResult.value = null
+        _isCalculating.value = true
 
-        viewModelScope.launch {
-            val originCoord = resolveCoordinateSmart(originQuery, existingOriginCoord, isOrigin = true, cachedResults = cachedSnapshot)
-            val destCoord = resolveCoordinateSmart(destQuery, existingDestCoord, isOrigin = false, cachedResults = cachedSnapshot)
+        calculationJob = viewModelScope.launch {
+            val originCoord = resolveCoordinateSmart(originQuery, existingOriginCoord, cachedSnapshot)
+            val destCoord = if (originCoord == null) null
+                else resolveCoordinateSmart(destQuery, existingDestCoord, cachedSnapshot)
+            _isCalculating.value = false
+
+            // Abaikan jika pengguna sudah pindah layar atau mengubah form selama pencarian
+            val formUnchanged = _currentScreen.value == AppScreen.HOME &&
+                _origin.value == originQuery && _destination.value == destQuery &&
+                _selectedVehicle.value == vehicle && _selectedFuel.value == fuel
+            if (!formUnchanged) return@launch
+
+            if (originCoord == null) {
+                showToast(locationNotFoundMessage("awal"))
+                return@launch
+            }
+            if (destCoord == null) {
+                showToast(locationNotFoundMessage("tujuan"))
+                return@launch
+            }
             _originCoord.value = originCoord
             _destinationCoord.value = destCoord
+
+            // Buka layar hasil lebih dulu; menekan kembali akan membatalkan proses ini
+            navigateTo(AppScreen.RESULT)
 
             val output = hitungBiayaUseCase.execute(
                 origin = originCoord,
@@ -751,8 +791,8 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
             _routePoints.value = output.polylinePoints
 
             val result = CalculationResult(
-                originName = originQuery.ifBlank { "Samarinda (Polnes)" },
-                destinationName = destQuery.ifBlank { "Balikpapan" },
+                originName = originQuery,
+                destinationName = destQuery,
                 vehicleName = vehicle.name,
                 fuelType = fuel.name,
                 fuelEfficiency = vehicle.fuelEfficiency,
@@ -786,8 +826,6 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
             )
             riwayatDao.insertRiwayat(riwayat)
 
-            navigateTo(AppScreen.RESULT)
-
             // Mengambil daftar SPBU terdekat di sepanjang rute menggunakan SpbuRepository
             spbuFetchJob = viewModelScope.launch(Dispatchers.IO) {
                 val realSpbuList = try {
@@ -810,6 +848,7 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
      * secara langsung di Result Screen.
      */
     fun selectHistoryItem(item: HistoryModel) {
+        cancelCalculation()
         originResolveJob?.cancel()
         destResolveJob?.cancel()
         spbuFetchJob?.cancel()
@@ -837,10 +876,17 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
         _selectedVehicle.value = matchingVehicle
         _selectedFuel.value = matchingFuel
 
-        viewModelScope.launch {
+        // Buka layar hasil lebih dulu; menekan kembali akan membatalkan pemuatan rute
+        _routePoints.value = emptyList()
+        _calculationResult.value = null
+        navigateTo(AppScreen.RESULT)
+
+        calculationJob = viewModelScope.launch {
             // Ambil rute OSRM riil agar kedua pin (asal & tujuan) serta garis rute muncul sempurna di peta
             val route = try {
                 osrmRouteRepository.getDrivingRoute(originCoord, destCoord)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 null
             }
@@ -865,7 +911,6 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
                 isLoadingSpbu = true
             )
             _calculationResult.value = result
-            navigateTo(AppScreen.RESULT)
 
             spbuFetchJob = viewModelScope.launch(Dispatchers.IO) {
                 val realSpbuList = try {
@@ -1033,27 +1078,35 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
             "penajam" to LatLng(-1.328333, 116.758333)
         )
 
-        internal fun resolveStaticCoordinate(input: String, isOrigin: Boolean): LatLng {
-            val clean = input.trim().lowercase(Locale.ROOT)
-            for ((key, coord) in locationCoordinates) {
-                if (clean.contains(key)) {
-                    return coord
-                }
-            }
-            return if (isOrigin) {
-                LatLng(-0.502106, 117.153709) // Default: Samarinda / Polnes
-            } else {
-                LatLng(-1.265386, 116.831200) // Default: Balikpapan
-            }
+        /** Mengembalikan null jika nama tidak persis ada di kamus, agar lokasi tidak ditebak. */
+        internal fun resolveStaticCoordinate(input: String): LatLng? {
+            val clean = input.trim().lowercase(Locale.ROOT).removePrefix("kota ").trim()
+            return locationCoordinates[clean]
         }
+
+        /** Pesan untuk input pertama yang belum valid, atau null jika form siap dihitung. */
+        internal fun tripInputError(
+            origin: String,
+            destination: String,
+            vehicle: VehicleModel?,
+            fuel: FuelModel?
+        ): String? = when {
+            origin.isBlank() -> "Silakan tentukan lokasi awal terlebih dahulu"
+            destination.isBlank() -> "Silakan tentukan lokasi tujuan terlebih dahulu"
+            vehicle == null -> "Silakan pilih kendaraan dari daftar"
+            fuel == null -> "Silakan pilih jenis BBM dari daftar"
+            else -> null
+        }
+
+        internal fun locationNotFoundMessage(field: String): String =
+            "Lokasi $field tidak ditemukan. Periksa ejaan atau koneksi internet."
 
         internal suspend fun resolveCoordinateSmart(
             query: String,
             existingCoord: LatLng?,
-            isOrigin: Boolean,
             cachedResults: List<LocationSearchResult>,
             searchLocations: suspend (String) -> List<LocationSearchResult>
-        ): LatLng {
+        ): LatLng? {
             if (existingCoord != null) return existingCoord
 
             val trimmed = query.trim()
@@ -1074,6 +1127,8 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
                 // 2. Auto-resolve via LocationRepository (Nominatim online / KNOWN_LANDMARKS offline)
                 val searched = try {
                     searchLocations(trimmed).firstOrNull()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     null
                 }
@@ -1083,7 +1138,7 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             // 3. Fallback ke kamus koordinat statis Kalimantan Timur
-            return resolveStaticCoordinate(trimmed, isOrigin = isOrigin)
+            return resolveStaticCoordinate(trimmed)
         }
     }
 }

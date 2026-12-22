@@ -251,7 +251,6 @@ internal fun rememberBottomSheetNestedScrollConnection(
 @Composable
 fun HomeScreen(
     viewModel: BbmViewModel,
-    onNavigateToResult: () -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
     onNavigateToHistory: () -> Unit = {},
     onNavigateToVehicles: () -> Unit = {},
@@ -272,6 +271,7 @@ fun HomeScreen(
     val activeSearchList by viewModel.activeSearchList.collectAsState()
     val isSearchingLocation by viewModel.isSearchingLocation.collectAsState()
     val isDetectingLocation by viewModel.isDetectingLocation.collectAsState()
+    val isCalculating by viewModel.isCalculating.collectAsState()
     val mapPickMode by viewModel.mapPickMode.collectAsState()
     val showWalkthrough by viewModel.showWalkthrough.collectAsState()
     val context = LocalContext.current
@@ -1104,26 +1104,8 @@ fun HomeScreen(
 
             // Tombol Hitung Biaya Perjalanan (Tetap berada di bawah ke-4 TextField)
             Button(
-                onClick = {
-                    if (originCoord == null && originQuery.isBlank()) {
-                        viewModel.showToast("Silakan tentukan lokasi awal terlebih dahulu")
-                        return@Button
-                    }
-                    if (destinationCoord == null && destinationQuery.isBlank()) {
-                        viewModel.showToast("Silakan tentukan lokasi tujuan terlebih dahulu")
-                        return@Button
-                    }
-                    if (selectedVehicle == null && vehicleQuery.isBlank()) {
-                        viewModel.showToast("Silakan pilih kendaraan terlebih dahulu")
-                        return@Button
-                    }
-                    if (selectedFuel == null && fuelQuery.isBlank()) {
-                        viewModel.showToast("Silakan pilih jenis BBM terlebih dahulu")
-                        return@Button
-                    }
-                    viewModel.calculateTripCost()
-                    onNavigateToResult()
-                },
+                onClick = { viewModel.calculateTripCost() },
+                enabled = !isCalculating,
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7542EF)),
                 shape = RoundedCornerShape(24.dp),
                 modifier = Modifier
@@ -1139,7 +1121,7 @@ fun HomeScreen(
                     )
             ) {
                 Text(
-                    text = "Hitung Biaya Perjalanan",
+                    text = if (isCalculating) "Mencari lokasi..." else "Hitung Biaya Perjalanan",
                     style = TextStyle(
                         fontSize = 16.sp,
                         fontFamily = FontFamily.Default,
@@ -1669,6 +1651,5 @@ private fun FloatingMapAction(
 fun HomeScreenPreview() {
     HomeScreen(
         viewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
-        onNavigateToResult = {}
     )
 }

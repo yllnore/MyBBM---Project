@@ -17,6 +17,19 @@ object FuelCalculator {
         return (liters.multiply(pricePerLiter)).setScale(0, RoundingMode.HALF_UP)
     }
 
+    /**
+     * Menghitung biaya langsung dari jarak. Pembulatan hanya dilakukan sekali di akhir,
+     * sehingga jarak pendek tidak terpengaruh pembulatan jumlah liter.
+     */
+    fun calculateTripCost(
+        distanceKm: BigDecimal,
+        efficiencyKmPerLiter: BigDecimal,
+        pricePerLiter: BigDecimal
+    ): BigDecimal {
+        if (efficiencyKmPerLiter <= BigDecimal.ZERO) return BigDecimal.ZERO
+        return distanceKm.multiply(pricePerLiter).divide(efficiencyKmPerLiter, 0, RoundingMode.HALF_UP)
+    }
+
     fun formatRupiah(amount: BigDecimal): String {
         val symbols = DecimalFormatSymbols(Locale("id", "ID")).apply {
             groupingSeparator = '.'
