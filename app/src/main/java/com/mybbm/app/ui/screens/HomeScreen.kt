@@ -46,9 +46,12 @@ import com.mybbm.app.domain.model.SearchSuggestionItem
 import com.mybbm.app.ui.components.AppWalkthroughOverlay
 import com.mybbm.app.ui.components.OsmMapView
 import com.mybbm.app.ui.components.WalkthroughAnchor
+import com.mybbm.app.util.FuelCalculator
 import com.mybbm.app.viewmodel.BbmViewModel
 import com.mybbm.app.viewmodel.MapPickMode
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 
 enum class ActiveInputMode {
     NONE,
@@ -129,18 +132,20 @@ fun HomeScreen(
 
     val location = rememberHomeLocationActions(viewModel, panel, coroutineScope, focusManager)
 
-    // Sinkronisasi teks awal dengan ViewModel selection
-    LaunchedEffect(origin) {
-        panel.origin.syncText(origin)
-    }
-    LaunchedEffect(destination) {
-        panel.destination.syncText(destination)
-    }
-    LaunchedEffect(selectedVehicle) {
-        panel.vehicle.syncText(selectedVehicle?.name ?: "")
-    }
-    LaunchedEffect(selectedFuel) {
-        panel.fuel.syncText(selectedFuel?.name ?: "")
+    // Tampilkan perubahan dari ViewModel di kolom teks. Alirannya dibaca langsung, bukan lewat nilai recomposition:
+    // nilai itu bisa tertinggal saat pengguna mengetik cepat dan menimpa huruf yang baru diketik.
+    LaunchedEffect(Unit) {
+        launch { viewModel.origin.collect { panel.origin.syncText(it) } }
+        launch { viewModel.destination.collect { panel.destination.syncText(it) } }
+        // null berarti teksnya belum cocok dengan daftar (masih diketik), jadi teks dibiarkan
+        launch { viewModel.selectedVehicle.collect { if (it != null) panel.vehicle.syncText(it.name) } }
+        launch { viewModel.selectedFuel.collect { if (it != null) panel.fuel.syncText(it.name) } }
+        launch {
+            viewModel.formResets.drop(1).collect {
+                panel.clearFields()
+                panel.collapse()
+            }
+        }
     }
 
     val effectiveDetent = when {
@@ -168,13 +173,6 @@ fun HomeScreen(
             if (mapPickMode != MapPickMode.NONE) {
                 viewModel.cancelPickingLocation()
             }
-            panel.collapse()
-        }
-    }
-
-    // Reset posisi BottomSheet dan saran saat form di-reset ke awal (misal saat kembali ke beranda)
-    LaunchedEffect(origin, destination, selectedVehicle, selectedFuel) {
-        if (origin.isBlank() && destination.isBlank() && selectedVehicle == null && selectedFuel == null && mapPickMode == MapPickMode.NONE) {
             panel.collapse()
         }
     }
@@ -324,6 +322,8 @@ fun HomeScreen(
                 Box(
                     modifier = Modifier
                         .wrapContentSize()
+                        // Ujung bawah pin, bukan bagian tengahnya, yang harus tepat di titik tengah peta
+                        .padding(bottom = 54.dp)
                         .clickable {
                             val targetCoord = homeMapCenter ?: LatLng(-0.5021, 117.1536)
                             viewModel.confirmPickedLocationWithReverseGeocode(targetCoord, context)
@@ -493,7 +493,7 @@ fun HomeScreen(
                     // Info estimasi jarak OSRM jika rute telah dihitung
                     if (estimatedDistanceKm != null && originCoord != null && destinationCoord != null) {
                         Spacer(modifier = Modifier.height(8.dp))
-                        EstimatedDistanceRow("$estimatedDistanceKm km")
+                        EstimatedDistanceRow(estimatedDistanceKm?.let(FuelCalculator::formatDistance).orEmpty())
                     }
 
                     // 3. Penampung Dinamis di BAGIAN PALING BAWAH (Tepat setelah tombol Hitung Biaya)

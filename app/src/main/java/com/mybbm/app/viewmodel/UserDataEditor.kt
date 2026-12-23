@@ -1,5 +1,6 @@
 package com.mybbm.app.viewmodel
 
+import com.mybbm.app.data.local.DeletedDefaults
 import com.mybbm.app.data.local.dao.BbmKustomDao
 import com.mybbm.app.data.local.dao.KendaraanKustomDao
 import com.mybbm.app.data.local.dao.RiwayatDao
@@ -26,6 +27,8 @@ internal class UserDataEditor(
     private val kendaraanKustomDao: KendaraanKustomDao,
     private val bbmKustomDao: BbmKustomDao,
     private val riwayatDao: RiwayatDao,
+    private val deletedVehicles: DeletedDefaults,
+    private val deletedFuels: DeletedDefaults,
     private val fuels: StateFlow<List<FuelModel>>,
     private val selectedVehicle: MutableStateFlow<VehicleModel?>,
     private val selectedFuel: MutableStateFlow<FuelModel?>,
@@ -91,6 +94,8 @@ internal class UserDataEditor(
 
     fun deleteVehicle(id: String) {
         scope.launch(Dispatchers.IO) {
+            kendaraanKustomDao.getAllKendaraanList().find { it.id == id }
+                ?.let { deletedVehicles.remember(it.id, it.nama, it.isDefault) }
             kendaraanKustomDao.deleteKendaraanById(id)
             if (selectedVehicle.value?.id == id) {
                 selectedVehicle.value = null
@@ -149,6 +154,8 @@ internal class UserDataEditor(
 
     fun deleteFuel(id: String) {
         scope.launch(Dispatchers.IO) {
+            bbmKustomDao.getAllBbmList().find { it.id == id }
+                ?.let { deletedFuels.remember(it.id, it.nama, it.isDefault) }
             bbmKustomDao.deleteBbmById(id)
             if (selectedFuel.value?.id == id) {
                 selectedFuel.value = null

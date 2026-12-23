@@ -83,6 +83,8 @@ internal class HomePanelState(
         viewModel.clearSearchResults()
     }
 
+    fun clearFields() = listOf(origin, destination, vehicle, fuel).forEach { it.setText("") }
+
     fun collapse() {
         closeInput()
         coroutineScope.launch {
@@ -105,10 +107,10 @@ internal class HomePanelState(
             sheet.expand()
             if (activeMode == ActiveInputMode.NONE) {
                 activeMode = when {
-                    origin.query.isBlank() -> ActiveInputMode.ORIGIN
-                    destination.query.isBlank() -> ActiveInputMode.DESTINATION
-                    vehicle.query.isBlank() -> ActiveInputMode.VEHICLE
-                    fuel.query.isBlank() -> ActiveInputMode.FUEL
+                    origin.value.text.isBlank() -> ActiveInputMode.ORIGIN
+                    destination.value.text.isBlank() -> ActiveInputMode.DESTINATION
+                    vehicle.value.text.isBlank() -> ActiveInputMode.VEHICLE
+                    fuel.value.text.isBlank() -> ActiveInputMode.FUEL
                     else -> ActiveInputMode.ORIGIN
                 }
             }
@@ -190,11 +192,11 @@ internal class HomePanelState(
         coroutineScope.launch {
             origin.value = TextFieldValue("", selection = TextRange(0))
             for (i in 1..fullText.length) {
+                // Berhenti jika pengguna sudah mengubah isi kolom di tengah animasi
+                if (origin.value.text != fullText.substring(0, i - 1)) return@launch
                 origin.setText(fullText.substring(0, i))
                 delay(25L)
             }
-            origin.setText(fullText)
-            viewModel.setOriginText(fullText)
         }
     }
 }

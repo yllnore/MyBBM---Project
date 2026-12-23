@@ -76,13 +76,10 @@ internal class HomeLocationActions(
         val isGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
                         permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (isGranted) {
+            // Kosong jika layar dibuat ulang saat dialog izin terbuka; jangan menebak lalu menimpa lokasi awal
             val pending = pendingLocationAction
             pendingLocationAction = null
-            if (pending != null) {
-                pending.invoke()
-            } else {
-                runWithGpsEnabled(::fillOriginFromGps)
-            }
+            pending?.invoke()
         } else {
             pendingLocationAction = null
             viewModel.showToast("Izin lokasi diperlukan untuk mengakses fitur GPS.")

@@ -66,11 +66,17 @@ internal object TripInputResolver {
 
         val trimmed = query.trim()
         if (trimmed.isNotEmpty()) {
-            // 1. Cocokkan terlebih dahulu dengan hasil pencarian autocomplete terakhir (exact lalu substring)
-            val cachedMatch = cachedResults.firstOrNull { item ->
+            // 1. Nama yang sama persis: hasil autocomplete dulu, lalu kamus. Kamus didahulukan dari pencocokan
+            //    sebagian agar "Samarinda" tidak berubah menjadi sembarang tempat yang alamatnya di Samarinda.
+            val exactMatch = cachedResults.firstOrNull { item ->
                 item.title.equals(trimmed, ignoreCase = true) ||
                     item.name.equals(trimmed, ignoreCase = true)
-            } ?: cachedResults.firstOrNull { item ->
+            }
+            if (exactMatch != null) return LatLng(exactMatch.lat, exactMatch.lon)
+            resolveStaticCoordinate(trimmed)?.let { return it }
+
+            // 2. Hasil autocomplete yang memuat teks tersebut
+            val cachedMatch = cachedResults.firstOrNull { item ->
                 item.title.contains(trimmed, ignoreCase = true) ||
                     item.name.contains(trimmed, ignoreCase = true) ||
                     item.displayName.contains(trimmed, ignoreCase = true)
@@ -79,7 +85,7 @@ internal object TripInputResolver {
                 return LatLng(cachedMatch.lat, cachedMatch.lon)
             }
 
-            // 2. Auto-resolve via LocationRepository (Nominatim online / KNOWN_LANDMARKS offline)
+            // 3. Auto-resolve via LocationRepository (Nominatim online / KNOWN_LANDMARKS offline)
             val searched = try {
                 searchLocations(trimmed).firstOrNull()
             } catch (e: CancellationException) {
@@ -92,7 +98,6 @@ internal object TripInputResolver {
             }
         }
 
-        // 3. Fallback ke kamus koordinat statis Kalimantan Timur
-        return resolveStaticCoordinate(trimmed)
+        return null
     }
 }

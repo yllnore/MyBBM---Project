@@ -81,38 +81,54 @@ object DeviceLocationHelper {
             return LatLng(bestLast.latitude, bestLast.longitude)
         }
 
-        // 2. Minta pembaruan lokasi tunggal dari provider aktif dengan batas timeout 3.5 detik
+        // 2. Minta lokasi baru dari semua provider aktif selama maksimal 3.5 detik. GPS diutamakan karena lebih
+        //    akurat, tetapi di dalam gedung sering tidak ada sinyal sehingga lokasi jaringan disimpan sebagai cadangan.
+        var networkLocation: LatLng? = null
         val freshLocation = withTimeoutOrNull(3500L) {
             suspendCancellableCoroutine<LatLng?> { continuation ->
-                val listener = object : LocationListener {
-                    override fun onLocationChanged(location: Location) {
-                        try { locationManager.removeUpdates(this) } catch (_: Exception) {}
-                        if (continuation.isActive) {
-                            continuation.resume(LatLng(location.latitude, location.longitude))
-                        }
-                    }
+                val listeners = mutableListOf<LocationListener>()
+                fun stopListening() = listeners.forEach { listener ->
+                    try { locationManager.removeUpdates(listener) } catch (_: Exception) {}
+                }
+                continuation.invokeOnCancellation { stopListening() }
 
-                    @Deprecated("Deprecated in Java")
-                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
-                    override fun onProviderEnabled(provider: String) {}
-                    override fun onProviderDisabled(provider: String) {}
+                var waitingForGps = false
+                fun request(provider: String, onFound: (LatLng) -> Unit): Boolean {
+                    val listener = object : LocationListener {
+                        override fun onLocationChanged(location: Location) =
+                            onFound(LatLng(location.latitude, location.longitude))
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                        override fun onProviderEnabled(provider: String) {}
+                        override fun onProviderDisabled(provider: String) {}
+                    }
+                    return try {
+                        locationManager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+                        listeners += listener
+                        true
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+                fun finish(location: LatLng?) {
+                    stopListening()
+                    if (continuation.isActive) continuation.resume(location)
                 }
 
-                val provider = if (isGpsEnabled) LocationManager.GPS_PROVIDER else LocationManager.NETWORK_PROVIDER
-                try {
-                    locationManager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
-                    continuation.invokeOnCancellation {
-                        try { locationManager.removeUpdates(listener) } catch (_: Exception) {}
-                    }
-                } catch (e: Exception) {
-                    if (continuation.isActive) {
-                        continuation.resume(null)
+                if (isGpsEnabled) {
+                    waitingForGps = request(LocationManager.GPS_PROVIDER) { finish(it) }
+                }
+                if (isNetworkEnabled) {
+                    request(LocationManager.NETWORK_PROVIDER) {
+                        if (waitingForGps) networkLocation = it else finish(it)
                     }
                 }
+                if (listeners.isEmpty()) finish(null)
             }
         }
 
         // Jika berhasil mendapatkan koordinat baru gunakan itu, jika timeout fallback ke bestLast jika tersedia
-        return freshLocation ?: bestLast?.let { LatLng(it.latitude, it.longitude) }
+        return freshLocation ?: networkLocation ?: bestLast?.let { LatLng(it.latitude, it.longitude) }
     }
 }

@@ -268,6 +268,8 @@ private fun DialogScrim(
     onDismiss: () -> Unit,
     content: @Composable () -> Unit
 ) {
+    // Tombol kembali menutup dialog dulu, bukan berpindah layar di belakangnya
+    BackHandler(onBack = onDismiss)
     Box(
         modifier = Modifier
             .fillMaxSize()

@@ -2,6 +2,7 @@ package com.mybbm.app.data.remote.supabase
 
 import android.util.Log
 import com.mybbm.app.R
+import com.mybbm.app.data.local.DeletedDefaults
 import com.mybbm.app.data.local.dao.BbmKustomDao
 import com.mybbm.app.data.local.dao.KendaraanKustomDao
 import com.mybbm.app.data.local.entity.BbmKustomEntity
@@ -210,10 +211,10 @@ class SupabaseDefaultRepository(
     /**
      * Menarik data kendaraan dari Supabase dan menyimpannya secara otomatis ke Room Database.
      */
-    suspend fun syncKendaraan(dao: KendaraanKustomDao): List<VehicleModel> = withContext(Dispatchers.IO) {
+    suspend fun syncKendaraan(dao: KendaraanKustomDao, deleted: DeletedDefaults): List<VehicleModel> = withContext(Dispatchers.IO) {
         val dtos = fetchKendaraanFromSupabase()
         if (dtos.isNotEmpty()) {
-            val entities = dtos.map { it.toEntity() }
+            val entities = dtos.map { it.toEntity() }.filterNot { deleted.contains(it.id, it.nama) }
             dao.syncDefaultKendaraan(entities)
             Log.d(TAG, "Berhasil sinkronisasi ${entities.size} kendaraan ke Room Database")
             dtos.map { it.toVehicleModel() }
@@ -225,10 +226,10 @@ class SupabaseDefaultRepository(
     /**
      * Menarik data harga BBM dari Supabase dan menyimpannya secara otomatis ke Room Database.
      */
-    suspend fun syncBbm(dao: BbmKustomDao): List<FuelModel> = withContext(Dispatchers.IO) {
+    suspend fun syncBbm(dao: BbmKustomDao, deleted: DeletedDefaults): List<FuelModel> = withContext(Dispatchers.IO) {
         val dtos = fetchBbmFromSupabase()
         if (dtos.isNotEmpty()) {
-            val entities = dtos.map { it.toEntity() }
+            val entities = dtos.map { it.toEntity() }.filterNot { deleted.contains(it.id, it.nama) }
             dao.syncDefaultBbm(entities)
             Log.d(TAG, "Berhasil sinkronisasi ${entities.size} harga BBM ke Room Database")
             dtos.map { it.toFuelModel() }

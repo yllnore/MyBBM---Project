@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import com.mybbm.app.data.local.DeletedDefaults
 import com.mybbm.app.data.local.WalkthroughPreferences
 import com.mybbm.app.data.local.database.AppDatabase
 import com.mybbm.app.data.local.entity.toFuelModel
@@ -14,7 +15,6 @@ import com.mybbm.app.data.local.entity.toVehicleModel
 import com.mybbm.app.data.remote.location.LocationRepository
 import com.mybbm.app.data.remote.routing.OsrmRouteRepository
 import com.mybbm.app.data.remote.spbu.SpbuRepository
-import com.mybbm.app.domain.engine.HaversineUtil
 import com.mybbm.app.domain.model.CalculationResult
 import com.mybbm.app.domain.model.FuelModel
 import com.mybbm.app.domain.model.HistoryModel
@@ -95,6 +95,10 @@ class BbmViewModel(
     private val _selectedFuel = MutableStateFlow<FuelModel?>(null)
     val selectedFuel: StateFlow<FuelModel?> = _selectedFuel.asStateFlow()
 
+    // Bertambah setiap kali form dikosongkan, agar beranda ikut mengosongkan teks di kolomnya
+    private val _formResets = MutableStateFlow(0)
+    val formResets: StateFlow<Int> = _formResets.asStateFlow()
+
     // Map Camera Persistence Across Navigation
     private val _homeMapCenter = MutableStateFlow<LatLng?>(null)
     val homeMapCenter: StateFlow<LatLng?> = _homeMapCenter.asStateFlow()
@@ -132,12 +136,17 @@ class BbmViewModel(
     private val _estimatedDistanceKm = MutableStateFlow<BigDecimal?>(null)
     val estimatedDistanceKm: StateFlow<BigDecimal?> = _estimatedDistanceKm.asStateFlow()
 
+    private val routePreview =
+        RoutePreview(viewModelScope, osrmRouteRepository, _routePoints, _estimatedDistanceKm)
+
     // Job handles untuk mencegah race condition / overwrite state oleh request lama
     private var spbuFetchJob: Job? = null
     private var originResolveJob: Job? = null
     private var destResolveJob: Job? = null
     private var calculationJob: Job? = null
     private var restoreJob: Job? = null
+    private var pickLocationJob: Job? = null
+    private var detectLocationJob: Job? = null
 
     // True selama lokasi dari form sedang dicari sebelum layar hasil dibuka
     private val _isCalculating = MutableStateFlow(false)
@@ -161,16 +170,19 @@ class BbmViewModel(
     val mapPickMode: StateFlow<MapPickMode> = _mapPickMode.asStateFlow()
 
     fun startPickingLocation(mode: MapPickMode) {
+        pickLocationJob?.cancel()
         _mapPickMode.value = mode
     }
 
     fun cancelPickingLocation() {
+        pickLocationJob?.cancel()
         _mapPickMode.value = MapPickMode.NONE
     }
 
     fun confirmPickedLocation(latLng: LatLng, addressName: String) {
         val mode = _mapPickMode.value
         if (mode == MapPickMode.ORIGIN) {
+            cancelLocationDetection()
             _origin.value = addressName
             _originCoord.value = latLng
             checkAndCalculateOsrmRoute()
@@ -186,12 +198,10 @@ class BbmViewModel(
         val mode = _mapPickMode.value
         if (mode == MapPickMode.NONE) return
 
-        viewModelScope.launch {
-            val address = try {
-                locationRepository.reverseGeocode(latLng.lat, latLng.lng)
-            } catch (_: Exception) {
-                null
-            }
+        // Nama jalan dicari lewat internet; membatalkan pilih lokasi ikut menghentikan pencarian ini
+        pickLocationJob?.cancel()
+        pickLocationJob = viewModelScope.launch {
+            val address = locationRepository.reverseGeocode(latLng.lat, latLng.lng)
 
             val fallbackName = if (mode == MapPickMode.ORIGIN) "Lokasi Asal Dipilih" else "Lokasi Tujuan Dipilih"
             val finalName = address ?: fallbackName
@@ -235,12 +245,17 @@ class BbmViewModel(
     val activeSearchList: StateFlow<List<SearchSuggestionItem>> = suggestionSearch.activeSearchList
     val isSearchingLocation: StateFlow<Boolean> = suggestionSearch.isSearchingLocation
 
+    private val deletedVehicles = DeletedDefaults(application, DeletedDefaults.VEHICLES)
+    private val deletedFuels = DeletedDefaults(application, DeletedDefaults.FUELS)
+
     // CRUD data pengguna & dialog state
     private val userDataEditor = UserDataEditor(
         scope = viewModelScope,
         kendaraanKustomDao = kendaraanKustomDao,
         bbmKustomDao = bbmKustomDao,
         riwayatDao = riwayatDao,
+        deletedVehicles = deletedVehicles,
+        deletedFuels = deletedFuels,
         fuels = fuels,
         selectedVehicle = _selectedVehicle,
         selectedFuel = _selectedFuel,
@@ -265,7 +280,9 @@ class BbmViewModel(
         scope = viewModelScope,
         context = application,
         kendaraanKustomDao = kendaraanKustomDao,
-        bbmKustomDao = bbmKustomDao
+        bbmKustomDao = bbmKustomDao,
+        deletedVehicles = deletedVehicles,
+        deletedFuels = deletedFuels
     )
 
     init {
@@ -273,6 +290,30 @@ class BbmViewModel(
         savedStateHandle.setSavedStateProvider(KEY_TRIP_FORM) { currentTripForm().toBundle() }
         loadDefaultDatasetsFromSupabase()
         suggestionSearch.start()
+        keepSelectionUpToDate()
+    }
+
+    /**
+     * Memperbarui kendaraan dan BBM terpilih saat datanya berubah, misalnya harga baru dari Supabase.
+     * Nama dipakai untuk data bawaan karena id seed lokal berganti setelah sinkronisasi pertama.
+     */
+    private fun keepSelectionUpToDate() {
+        viewModelScope.launch {
+            vehicles.collect { list ->
+                val selected = _selectedVehicle.value ?: return@collect
+                val latest = list.find { it.id == selected.id }
+                    ?: list.find { selected.isDefault && it.isDefault && it.name == selected.name }
+                if (latest != null) _selectedVehicle.value = latest
+            }
+        }
+        viewModelScope.launch {
+            fuels.collect { list ->
+                val selected = _selectedFuel.value ?: return@collect
+                val latest = list.find { it.id == selected.id }
+                    ?: list.find { selected.isDefault && it.isDefault && it.name == selected.name }
+                if (latest != null) _selectedFuel.value = latest
+            }
+        }
     }
 
     private fun currentTripForm() = TripFormSnapshot(
@@ -328,11 +369,12 @@ class BbmViewModel(
         _selectedFuel.value = null
         _originCoord.value = null
         _destinationCoord.value = null
-        _routePoints.value = emptyList()
-        _estimatedDistanceKm.value = null
+        routePreview.clear()
         _calculationResult.value = null
         suggestionSearch.reset()
-        _isDetectingLocation.value = false
+        cancelLocationDetection()
+        cancelPickingLocation()
+        _formResets.value++
         _resultMapCenter.value = null
         _resultMapZoom.value = null
     }
@@ -344,20 +386,19 @@ class BbmViewModel(
         originResolveJob?.cancel()
         if (trimmed.isBlank()) {
             _originCoord.value = null
-            _routePoints.value = emptyList()
-            _estimatedDistanceKm.value = null
+            routePreview.clear()
             return
         }
         if (changed) {
+            cancelLocationDetection()
             _originCoord.value = null
-            _routePoints.value = emptyList()
-            _estimatedDistanceKm.value = null
+            routePreview.clear()
         }
         if (_originCoord.value != null) {
             updateRoutePreview()
             return
         }
-        val cachedSnapshot = searchResults.value
+        val cachedSnapshot = suggestionSearch.resultsFor(trimmed)
         originResolveJob = viewModelScope.launch {
             val resolved = resolveCoordinateSmart(
                 query = trimmed,
@@ -375,10 +416,10 @@ class BbmViewModel(
         val changed = _origin.value != value
         _origin.value = value
         if (value.isBlank() || changed) {
+            cancelLocationDetection()
             originResolveJob?.cancel()
             _originCoord.value = null
-            _routePoints.value = emptyList()
-            _estimatedDistanceKm.value = null
+            routePreview.clear()
         }
     }
 
@@ -389,6 +430,7 @@ class BbmViewModel(
      */
     fun selectOriginResult(result: LocationSearchResult) {
         originResolveJob?.cancel()
+        cancelLocationDetection()
         _origin.value = result.title
         _originCoord.value = LatLng(result.lat, result.lon)
         clearSearchResults()
@@ -400,6 +442,7 @@ class BbmViewModel(
      */
     fun selectOrigin(name: String, coord: LatLng) {
         originResolveJob?.cancel()
+        cancelLocationDetection()
         _origin.value = name
         _originCoord.value = coord
         clearSearchResults()
@@ -413,20 +456,18 @@ class BbmViewModel(
         destResolveJob?.cancel()
         if (trimmed.isBlank()) {
             _destinationCoord.value = null
-            _routePoints.value = emptyList()
-            _estimatedDistanceKm.value = null
+            routePreview.clear()
             return
         }
         if (changed) {
             _destinationCoord.value = null
-            _routePoints.value = emptyList()
-            _estimatedDistanceKm.value = null
+            routePreview.clear()
         }
         if (_destinationCoord.value != null) {
             updateRoutePreview()
             return
         }
-        val cachedSnapshot = searchResults.value
+        val cachedSnapshot = suggestionSearch.resultsFor(trimmed)
         destResolveJob = viewModelScope.launch {
             val resolved = resolveCoordinateSmart(
                 query = trimmed,
@@ -446,8 +487,7 @@ class BbmViewModel(
         if (value.isBlank() || changed) {
             destResolveJob?.cancel()
             _destinationCoord.value = null
-            _routePoints.value = emptyList()
-            _estimatedDistanceKm.value = null
+            routePreview.clear()
         }
     }
 
@@ -488,8 +528,9 @@ class BbmViewModel(
         onLocationResolved: (String, LatLng) -> Unit = { _, _ -> },
         onLocationFailed: (String) -> Unit = {}
     ) {
-        viewModelScope.launch {
-            _isDetectingLocation.value = true
+        if (_isDetectingLocation.value) return
+        _isDetectingLocation.value = true
+        detectLocationJob = viewModelScope.launch {
             try {
                 val latLng = DeviceLocationHelper.getCurrentLocation(context)
                 if (latLng != null) {
@@ -506,14 +547,21 @@ class BbmViewModel(
                     showToast(msg)
                     onLocationFailed(msg)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 val msg = "Gagal mendeteksi lokasi saat ini."
                 showToast(msg)
                 onLocationFailed(msg)
-            } finally {
-                _isDetectingLocation.value = false
             }
+            _isDetectingLocation.value = false
         }
+    }
+
+    /** Dipanggil saat lokasi awal diisi dengan cara lain, agar hasil GPS yang terlambat tidak menimpanya. */
+    private fun cancelLocationDetection() {
+        detectLocationJob?.cancel()
+        _isDetectingLocation.value = false
     }
 
     /**
@@ -539,17 +587,7 @@ class BbmViewModel(
     fun checkAndCalculateOsrmRoute() {
         val o = _originCoord.value ?: return
         val d = _destinationCoord.value ?: return
-        viewModelScope.launch {
-            try {
-                val route = osrmRouteRepository.getDrivingRoute(o, d)
-                _routePoints.value = route.polylinePoints
-                _estimatedDistanceKm.value = route.distanceKm
-            } catch (_: Exception) {
-                val dist = HaversineUtil.hitungJarakKm(o, d)
-                _estimatedDistanceKm.value = dist
-                _routePoints.value = listOf(o, d)
-            }
-        }
+        routePreview.load(o, d)
     }
 
     fun updateRoutePreview() {
@@ -583,7 +621,7 @@ class BbmViewModel(
     private suspend fun resolveCoordinateSmart(
         query: String,
         existingCoord: LatLng?,
-        cachedResults: List<LocationSearchResult> = searchResults.value
+        cachedResults: List<LocationSearchResult>
     ): LatLng? = TripInputResolver.resolveCoordinateSmart(
         query = query,
         existingCoord = existingCoord,
@@ -613,26 +651,32 @@ class BbmViewModel(
         val destQuery = _destination.value
         val existingOriginCoord = _originCoord.value
         val existingDestCoord = _destinationCoord.value
-        val cachedSnapshot = searchResults.value
+        val cachedOrigin = suggestionSearch.resultsFor(originQuery)
+        val cachedDest = suggestionSearch.resultsFor(destQuery)
 
         originResolveJob?.cancel()
         destResolveJob?.cancel()
         spbuFetchJob?.cancel()
         cancelCalculation()
+        cancelLocationDetection()
         _calculationResult.value = null
         _isCalculating.value = true
 
         calculationJob = viewModelScope.launch {
-            val originCoord = resolveCoordinateSmart(originQuery, existingOriginCoord, cachedSnapshot)
+            val originCoord = resolveCoordinateSmart(originQuery, existingOriginCoord, cachedOrigin)
             val destCoord = if (originCoord == null) null
-                else resolveCoordinateSmart(destQuery, existingDestCoord, cachedSnapshot)
+                else resolveCoordinateSmart(destQuery, existingDestCoord, cachedDest)
             _isCalculating.value = false
 
             // Abaikan jika pengguna sudah pindah layar atau mengubah form selama pencarian
-            val formUnchanged = currentScreen.value == AppScreen.HOME &&
-                _origin.value == originQuery && _destination.value == destQuery &&
-                _selectedVehicle.value == vehicle && _selectedFuel.value == fuel
-            if (!formUnchanged) return@launch
+            // (harga atau konsumsi yang baru disinkronkan bukan perubahan form; nilai terbarunya dipakai)
+            val latestVehicle = _selectedVehicle.value
+            val latestFuel = _selectedFuel.value
+            if (currentScreen.value != AppScreen.HOME ||
+                _origin.value != originQuery || _destination.value != destQuery ||
+                latestVehicle == null || latestVehicle.name != vehicle.name ||
+                latestFuel == null || latestFuel.name != fuel.name
+            ) return@launch
 
             if (originCoord == null) {
                 showToast(TripInputResolver.locationNotFoundMessage("awal"))
@@ -645,19 +689,21 @@ class BbmViewModel(
             _originCoord.value = originCoord
             _destinationCoord.value = destCoord
 
+            routePreview.cancel()
+
             // Buka layar hasil lebih dulu; menekan kembali akan membatalkan proses ini
             navigateTo(AppScreen.RESULT)
 
             val output = hitungBiayaUseCase.execute(
                 origin = originCoord,
                 destination = destCoord,
-                fuelEfficiencyKmPerL = vehicle.fuelEfficiency,
-                pricePerLiter = fuel.pricePerLiter
+                fuelEfficiencyKmPerL = latestVehicle.fuelEfficiency,
+                pricePerLiter = latestFuel.pricePerLiter
             )
 
             _routePoints.value = output.polylinePoints
 
-            val result = output.toCalculationResult(originQuery, destQuery, vehicle, fuel)
+            val result = output.toCalculationResult(originQuery, destQuery, latestVehicle, latestFuel)
             _calculationResult.value = result
             TripCalculatorWidgetProvider.updateLatestTrip(getApplication(), result)
 
@@ -678,6 +724,7 @@ class BbmViewModel(
         originResolveJob?.cancel()
         destResolveJob?.cancel()
         spbuFetchJob?.cancel()
+        cancelLocationDetection()
 
         _origin.value = item.origin
         _destination.value = item.destination
@@ -703,7 +750,7 @@ class BbmViewModel(
         _selectedFuel.value = matchingFuel
 
         // Buka layar hasil lebih dulu; menekan kembali akan membatalkan pemuatan rute
-        _routePoints.value = emptyList()
+        routePreview.clear()
         _calculationResult.value = null
         navigateTo(AppScreen.RESULT)
 

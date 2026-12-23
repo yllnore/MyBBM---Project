@@ -44,7 +44,7 @@ object FuelCalculator {
             groupingSeparator = '.'
             decimalSeparator = ','
         }
-        val formatter = DecimalFormat("#,##0.#", symbols)
+        val formatter = DecimalFormat("#,##0.##", symbols)
         return "${formatter.format(liters)} Liter"
     }
 
@@ -77,6 +77,7 @@ object FuelCalculator {
      * Format konsumsi efisiensi kendaraan (km/L).
      * Jika >= 1000, memformat ribuan dengan titik (contoh 1000 -> "1.000").
      * Jika desimal (contoh 12.5), mempertahankan "12.5" atau "14.0".
+     * Desimal yang akan terbaca sebagai ribuan memakai koma (contoh 12.125 -> "12,125").
      */
     fun formatEfficiency(efficiency: BigDecimal): String {
         val plain = efficiency.toPlainString()
@@ -88,7 +89,8 @@ object FuelCalculator {
         val formattedInt = formatThousand(intNum)
 
         return if (decPart != null && decPart.isNotEmpty() && decPart != "0") {
-            "$formattedInt.$decPart"
+            val withDot = "$formattedInt.$decPart"
+            if (parseEfficiency(withDot)?.compareTo(efficiency) == 0) withDot else "$formattedInt,$decPart"
         } else if (decPart == "0" && intNum < 1000) {
             "$intNum.0"
         } else {

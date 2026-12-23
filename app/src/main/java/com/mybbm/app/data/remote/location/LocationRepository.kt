@@ -237,9 +237,9 @@ class LocationRepository(
                 val addressObj = json.optJSONObject("address")
 
                 val road = addressObj?.optString("road")
-                val city = addressObj?.optString("city")
-                    ?: addressObj?.optString("town")
-                    ?: addressObj?.optString("municipality")
+                // optString mengembalikan teks kosong, bukan null, jika kolomnya tidak ada
+                val city = listOf("city", "town", "municipality")
+                    .firstNotNullOfOrNull { key -> addressObj?.optString(key)?.ifBlank { null } }
 
                 val cleanName = when {
                     !road.isNullOrBlank() && !city.isNullOrBlank() -> "$road, $city"

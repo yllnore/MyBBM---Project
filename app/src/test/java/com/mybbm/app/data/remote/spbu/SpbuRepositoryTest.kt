@@ -293,4 +293,33 @@ class SpbuRepositoryTest {
         assertTrue("SPBU dekat origin harus < 1 km (${selected[0].distanceFormatted})", selected[0].distanceFormatted.endsWith("m"))
         assertTrue("SPBU dekat tujuan harus menunjukkan jarak dari origin dalam km (${selected[1].distanceFormatted})", selected[1].distanceFormatted.endsWith("km"))
     }
+
+    @Test
+    fun testDetectBrand_onlyMatchesWholeWords() {
+        assertEquals("Pertamina", repository.detectBrand("SPBU Pertamina", "Jalan Subpolres, Samarinda"))
+        assertEquals("BP", repository.detectBrand("BP-AKR"))
+    }
+
+    /** Banyak SPBU di OpenStreetMap hanya bernama "SPBU Pertamina". */
+    @Test
+    fun testSelectDistinct_keepsDifferentStationsWithTheSameName() {
+        val points = listOf(LatLng(-0.50, 117.15), LatLng(-1.25, 116.85))
+        val stations = listOf(
+            SpbuInfo("SPBU Pertamina", "", "Pertamina", -0.501, 117.150),
+            SpbuInfo("SPBU Pertamina", "", "Pertamina", -0.520, 117.130),
+            SpbuInfo("SPBU Pertamina", "", "Pertamina", -1.251, 116.850)
+        )
+
+        assertEquals(3, repository.selectDistinctSpbuAlongPoints(stations, points).size)
+    }
+
+    /** Data cadangan hanya berisi SPBU Samarinda dan Balikpapan. */
+    @Test
+    fun testOfflineFallback_doesNotOfferStationsFarFromTheRoute() = runBlocking {
+        val offline = SpbuRepository(OkHttpClient.Builder().addInterceptor { throw java.io.IOException("offline") }.build())
+        val jakarta = listOf(LatLng(-6.20, 106.81), LatLng(-6.25, 106.85))
+
+        assertTrue(offline.getSpbuAlongRoute(jakarta).isEmpty())
+        assertTrue(offline.getNearbySpbu(jakarta.first()).isEmpty())
+    }
 }

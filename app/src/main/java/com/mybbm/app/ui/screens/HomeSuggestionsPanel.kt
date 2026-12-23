@@ -60,6 +60,11 @@ internal fun SuggestionsPanel(
                         else -> null
                     }
                     EmptySuggestions(
+                        subject = when (activeMode) {
+                            ActiveInputMode.VEHICLE -> "kendaraan"
+                            ActiveInputMode.FUEL -> "jenis BBM"
+                            else -> "lokasi"
+                        },
                         query = activeQuery,
                         onPickFromMap = pickMode?.let { mode -> { onPickFromMap(mode) } }
                     )

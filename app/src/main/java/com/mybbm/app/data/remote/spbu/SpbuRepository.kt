@@ -39,6 +39,13 @@ class SpbuRepository(
         private const val NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
         private const val USER_AGENT = "MyBBM-Android-App/1.0 (contact: info@mybbm.app)"
         private const val RADIUS_METERS = 5000
+
+        private val BRAND_PATTERNS = listOf(
+            "Shell" to Regex("""\bshell\b"""),
+            "BP" to Regex("""\bbp\b|british petroleum"""),
+            "Vivo" to Regex("""\bvivo\b"""),
+            "Indomobil" to Regex("""\bindomobil\b""")
+        )
     }
 
     /**
@@ -245,9 +252,10 @@ class SpbuRepository(
         val distinct = mutableListOf<SpbuInfo>()
         for (item in list) {
             if (item.lat == 0.0 && item.lon == 0.0) continue
+            // Nama sama saja tidak cukup: banyak SPBU berbeda yang hanya bernama "SPBU Pertamina"
             val isDuplicate = distinct.any { existing ->
-                existing.name.equals(item.name, ignoreCase = true) ||
-                (Math.abs(existing.lat - item.lat) < 0.0015 && Math.abs(existing.lon - item.lon) < 0.0015)
+                val tolerance = if (existing.name.equals(item.name, ignoreCase = true)) 0.003 else 0.0015
+                Math.abs(existing.lat - item.lat) < tolerance && Math.abs(existing.lon - item.lon) < tolerance
             }
             if (!isDuplicate) {
                 distinct.add(item)
@@ -357,7 +365,7 @@ class SpbuRepository(
     }
 
     /**
-     * Fallback luring SPBU terverifikasi berdasarkan jarak terdekat dari origin.
+     * Fallback luring SPBU dalam radius 5 km dari origin; kosong jika tidak ada yang dekat.
      */
     private fun getLocalFallback(origin: LatLng): List<SpbuInfo> {
         val defaultList = listOf(
@@ -373,7 +381,7 @@ class SpbuRepository(
         return defaultList.map { (name, coord, brand) ->
             val dist = HaversineUtil.hitungJarakKm(origin, coord, faktorJalan = 1.0).toDouble()
             Pair(SpbuInfo(name = name, distanceFormatted = formatDistance(dist), brand = brand, lat = coord.lat, lon = coord.lng), dist)
-        }.sortedBy { it.second }.take(5).map { it.first }
+        }.filter { it.second * 1000 <= RADIUS_METERS }.sortedBy { it.second }.take(5).map { it.first }
     }
 
     /**
@@ -393,13 +401,8 @@ class SpbuRepository(
      */
     fun detectBrand(vararg candidates: String): String {
         val joined = candidates.joinToString(" ").lowercase(Locale.ROOT)
-        return when {
-            joined.contains("shell") -> "Shell"
-            joined.contains("bp") || joined.contains("british petroleum") -> "BP"
-            joined.contains("vivo") -> "Vivo"
-            joined.contains("indomobil") -> "Indomobil"
-            else -> "Pertamina"
-        }
+        // Harus berupa kata utuh: "bp" juga ada di dalam nama jalan seperti "Subpolres"
+        return BRAND_PATTERNS.firstOrNull { (_, pattern) -> pattern.containsMatchIn(joined) }?.first ?: "Pertamina"
     }
 
     /**

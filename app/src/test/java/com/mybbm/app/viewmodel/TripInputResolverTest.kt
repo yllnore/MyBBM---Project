@@ -122,7 +122,7 @@ class TripInputResolverTest {
         assertThrows(CancellationException::class.java) {
             runBlocking {
                 TripInputResolver.resolveCoordinateSmart(
-                    query = "Bontang",
+                    query = "Jalan Juanda",
                     existingCoord = null,
                     cachedResults = emptyList(),
                     searchLocations = { throw CancellationException("dibatalkan") }
@@ -141,5 +141,27 @@ class TripInputResolverTest {
         assertTrue(TripInputResolver.tripInputError("A", "B", null, fuel)!!.contains("kendaraan"))
         assertTrue(TripInputResolver.tripInputError("A", "B", vehicle, null)!!.contains("BBM"))
         assertNull(TripInputResolver.tripInputError("A", "B", vehicle, fuel))
+    }
+
+    /** Hasil pencarian untuk kolom lain tidak boleh dipakai hanya karena alamatnya memuat nama kota. */
+    @Test
+    fun resolveCoordinateSmart_cityNameIsNotMistakenForAPlaceInThatCity() = runBlocking {
+        val bigMall = LocationSearchResult(
+            name = "Big Mall", displayName = "Big Mall, Sungai Kunjang, Samarinda", lat = -0.520556, lon = 117.120556
+        )
+        val resolved = TripInputResolver.resolveCoordinateSmart("Samarinda", null, listOf(bigMall)) { emptyList() }
+
+        assertEquals(LatLng(-0.502106, 117.153709), resolved)
+    }
+
+    @Test
+    fun resolveCoordinateSmart_offlineCityNameUsesTheCityItself() = runBlocking {
+        val offline = LocationRepository(OkHttpClient.Builder().addInterceptor { throw IOException("No network") }.build())
+
+        val samarinda = TripInputResolver.resolveCoordinateSmart("Samarinda", null, emptyList()) { offline.searchLocation(it) }
+        val balikpapan = TripInputResolver.resolveCoordinateSmart("Balikpapan", null, emptyList()) { offline.searchLocation(it) }
+
+        assertEquals(LatLng(-0.502106, 117.153709), samarinda)
+        assertEquals(LatLng(-1.265386, 116.831200), balikpapan)
     }
 }

@@ -52,7 +52,7 @@ class FuelCalculatorTest {
         // Angka 1000 diformat menjadi 1.000
         assertEquals("1.000", FuelCalculator.formatEfficiency(BigDecimal("1000")))
         assertEquals("1.000", FuelCalculator.formatEfficiency(BigDecimal("1000.0")))
-        assertEquals("1.000.5", FuelCalculator.formatEfficiency(BigDecimal("1000.5")))
+        assertEquals("1.000,5", FuelCalculator.formatEfficiency(BigDecimal("1000.5")))
         // Desimal standar dipertahankan
         assertEquals("12.5", FuelCalculator.formatEfficiency(BigDecimal("12.5")))
         assertEquals("14.0", FuelCalculator.formatEfficiency(BigDecimal("14.0")))
@@ -126,5 +126,21 @@ class FuelCalculatorTest {
         assertEquals(5, FuelCalculator.calculateFormattedCursorOffset("12,35", 5, "12,35"))
         // Input kosong
         assertEquals(0, FuelCalculator.calculateFormattedCursorOffset("", 0, ""))
+    }
+
+    /** Perjalanan pendek tidak boleh tampil "0 Liter" padahal ada biayanya. */
+    @Test
+    fun testFormatLiters_keepsSmallAmounts() {
+        assertEquals("0,04 Liter", FuelCalculator.formatLiters(BigDecimal("0.04")))
+        assertEquals("1,5 Liter", FuelCalculator.formatLiters(BigDecimal("1.50")))
+    }
+
+    /** Membuka dialog edit lalu langsung menyimpan tidak boleh mengubah angkanya. */
+    @Test
+    fun testFormatEfficiency_parsesBackToTheSameValue() {
+        for (value in listOf("60.0", "12.5", "51.75", "12.125", "0.125", "1000", "1000.5", "1234.125")) {
+            val shown = FuelCalculator.formatEfficiency(BigDecimal(value))
+            assertEquals("$value tampil sebagai $shown", 0, BigDecimal(value).compareTo(FuelCalculator.parseEfficiency(shown)))
+        }
     }
 }

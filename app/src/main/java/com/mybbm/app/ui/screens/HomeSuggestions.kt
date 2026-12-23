@@ -132,9 +132,9 @@ internal fun SearchingLocationRow() {
     }
 }
 
-/** [onPickFromMap] null berarti kolom yang aktif bukan kolom lokasi. */
+/** [subject] adalah jenis data yang dicari. [onPickFromMap] null berarti kolom yang aktif bukan kolom lokasi. */
 @Composable
-internal fun EmptySuggestions(query: String, onPickFromMap: (() -> Unit)?) {
+internal fun EmptySuggestions(subject: String, query: String, onPickFromMap: (() -> Unit)?) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -143,7 +143,7 @@ internal fun EmptySuggestions(query: String, onPickFromMap: (() -> Unit)?) {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = "Tidak ada lokasi ditemukan untuk \"$query\".",
+            text = "Tidak ada $subject ditemukan untuk \"$query\".",
             style = TextStyle(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,

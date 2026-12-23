@@ -1,6 +1,7 @@
 package com.mybbm.app.viewmodel
 
 import android.content.Context
+import com.mybbm.app.data.local.DeletedDefaults
 import com.mybbm.app.data.local.dao.BbmKustomDao
 import com.mybbm.app.data.local.dao.KendaraanKustomDao
 import com.mybbm.app.data.local.seed.OfflineSeedHelper
@@ -14,7 +15,9 @@ internal class DefaultDataLoader(
     private val scope: CoroutineScope,
     private val context: Context,
     private val kendaraanKustomDao: KendaraanKustomDao,
-    private val bbmKustomDao: BbmKustomDao
+    private val bbmKustomDao: BbmKustomDao,
+    private val deletedVehicles: DeletedDefaults,
+    private val deletedFuels: DeletedDefaults
 ) {
     // Online Repository (Supabase Realtime Hybrid Cache)
     private val supabaseDefaultRepository = SupabaseDefaultRepository()
@@ -33,13 +36,13 @@ internal class DefaultDataLoader(
 
             // 2. Coba sinkronisasi online dari Supabase (mengganti data is_default = 1 bila berhasil)
             try {
-                supabaseDefaultRepository.syncKendaraan(kendaraanKustomDao)
-                supabaseDefaultRepository.syncBbm(bbmKustomDao)
+                supabaseDefaultRepository.syncKendaraan(kendaraanKustomDao, deletedVehicles)
+                supabaseDefaultRepository.syncBbm(bbmKustomDao, deletedFuels)
             } catch (e: Exception) {
                 android.util.Log.e("BbmViewModel", "Gagal sinkronisasi data dari Supabase: ${e.message}", e)
             }
 
-            // 3. Fallback defensif: pastikan database tidak pernah kosong setelah upaya sinkronisasi
+            // 3. Fallback defensif: isi seed lagi bila database masih kosong setelah upaya sinkronisasi
             ensureLocalSeedDataPresent()
         }
     }
@@ -47,10 +50,14 @@ internal class DefaultDataLoader(
     private suspend fun ensureLocalSeedDataPresent() {
         try {
             if (kendaraanKustomDao.getAllKendaraanList().isEmpty()) {
-                kendaraanKustomDao.insertAll(OfflineSeedHelper.getDefaultVehicles())
+                kendaraanKustomDao.insertAll(
+                    OfflineSeedHelper.getDefaultVehicles().filterNot { deletedVehicles.contains(it.id, it.nama) }
+                )
             }
             if (bbmKustomDao.getAllBbmList().isEmpty()) {
-                bbmKustomDao.insertAll(OfflineSeedHelper.getDefaultFuels(context))
+                bbmKustomDao.insertAll(
+                    OfflineSeedHelper.getDefaultFuels(context).filterNot { deletedFuels.contains(it.id, it.nama) }
+                )
             }
         } catch (e: Exception) {
             android.util.Log.e("BbmViewModel", "Gagal memuat seed lokal offline: ${e.message}", e)
