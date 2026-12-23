@@ -93,6 +93,11 @@ android {
     }
 }
 
+// Riwayat skema Room; commit folder ini agar migrasi berikutnya bisa ditulis dan diuji
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     // Core AndroidX
     implementation("androidx.core:core-ktx:1.15.0")
@@ -146,6 +151,8 @@ dependencies {
 
     // Testing
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1") // Menjalankan Room asli di JVM untuk uji migrasi
+    testImplementation("androidx.test:core:1.6.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")

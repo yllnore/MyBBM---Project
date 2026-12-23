@@ -15,11 +15,14 @@ import com.mybbm.app.data.local.entity.RiwayatEntity
  * Room Database untuk arsitektur Hybrid (Online + Offline).
  * Database ini menyimpan cache data kendaraan & BBM dari Supabase beserta data kustom pengguna
  * dan riwayat perjalanan secara offline.
+ *
+ * Setiap kali `version` dinaikkan, tambahkan migrasinya di [ALL_MIGRATIONS] dan commit file baru
+ * di `app/schemas`. Tanpa migrasi, aplikasi sengaja gagal dibuka agar data pengguna tidak terhapus.
  */
 @Database(
     entities = [KendaraanKustomEntity::class, BbmKustomEntity::class, RiwayatEntity::class],
     version = 4,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
 
@@ -35,21 +38,22 @@ abstract class AppDatabase : RoomDatabase() {
     fun historyDao(): RiwayatDao = riwayatDao()
 
     companion object {
+        private const val DATABASE_NAME = "mybbm_hybrid_database.db"
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
-                val instance = Room.databaseBuilder(
-                    context.applicationContext,
-                    AppDatabase::class.java,
-                    "mybbm_hybrid_database.db"
-                )
-                    .fallbackToDestructiveMigration()
-                    .build()
+                val instance = build(context)
                 INSTANCE = instance
                 instance
             }
         }
+
+        internal fun build(context: Context, name: String = DATABASE_NAME): AppDatabase =
+            Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, name)
+                .addMigrations(*ALL_MIGRATIONS)
+                .build()
     }
 }
