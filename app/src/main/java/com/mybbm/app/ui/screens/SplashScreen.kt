@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mybbm.app.R
@@ -244,10 +245,12 @@ fun SplashScreen(
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .offset(
-                    x = logoOffsetX.value.dp,
-                    y = logoOffsetY.value.dp
-                )
+                .offset {
+                    IntOffset(
+                        x = logoOffsetX.value.dp.roundToPx(),
+                        y = logoOffsetY.value.dp.roundToPx()
+                    )
+                }
                 .size(logoW, logoH)
                 .graphicsLayer {
                     val currentScale = logoScale.value * logoScaleMorph.value
@@ -276,10 +279,12 @@ fun SplashScreen(
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .offset(
-                    x = textBaseX + brandTextOffset.value.dp,
-                    y = textBaseY
-                )
+                .offset {
+                    IntOffset(
+                        x = (textBaseX + brandTextOffset.value.dp).roundToPx(),
+                        y = textBaseY.roundToPx()
+                    )
+                }
                 .size(textW, textH)
                 .graphicsLayer {
                     alpha = brandTextAlpha.value
@@ -301,7 +306,9 @@ fun SplashScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .offset(y = welcomeTopY + welcomeOffsetY.value.dp)
+                .offset {
+                    IntOffset(x = 0, y = (welcomeTopY + welcomeOffsetY.value.dp).roundToPx())
+                }
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp * scale)
                 .graphicsLayer {

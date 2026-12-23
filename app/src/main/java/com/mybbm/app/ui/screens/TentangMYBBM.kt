@@ -87,7 +87,7 @@ fun TentangMyBbmScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 28.dp)
         ) {
-            // Logo Utama Aplikasi (logo_fix.png)
+            // Logo Utama Aplikasi (logo_fix.webp)
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier

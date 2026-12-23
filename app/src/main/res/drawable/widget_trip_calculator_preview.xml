@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Ukuran 280x150dp disengaja: ini gambar pratinjau di pemilih widget (bukan ikon), dan
+     launcher memakai ukuran asli ini. Mengecilkannya akan mengecilkan pratinjau. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:width="280dp"
     android:height="150dp"
     android:viewportWidth="280"
-    android:viewportHeight="150">
+    android:viewportHeight="150"
+    tools:ignore="VectorRaster">
     <path
         android:fillColor="#7542EF"
         android:pathData="M16,0H264C272.84,0 280,7.16 280,16V134C280,142.84 272.84,150 264,150H16C7.16,150 0,142.84 0,134V16C0,7.16 7.16,0 16,0Z" />

@@ -19,14 +19,14 @@ import java.io.IOException
 import java.math.BigDecimal
 import java.util.concurrent.atomic.AtomicInteger
 
-class BbmViewModelCoordinateResolveTest {
+class TripInputResolverTest {
 
     @Test
     fun resolveCoordinateSmart_usesExistingCoordWithoutSearching() = runBlocking {
         val searchCalls = AtomicInteger(0)
         val existing = LatLng(-0.1234, 117.5678)
 
-        val resolved = BbmViewModel.resolveCoordinateSmart(
+        val resolved = TripInputResolver.resolveCoordinateSmart(
             query = "Bandara APT Pranoto",
             existingCoord = existing,
             cachedResults = emptyList(),
@@ -52,7 +52,7 @@ class BbmViewModelCoordinateResolveTest {
             )
         )
 
-        val resolved = BbmViewModel.resolveCoordinateSmart(
+        val resolved = TripInputResolver.resolveCoordinateSmart(
             query = "Bandara APT Pranoto",
             existingCoord = null,
             cachedResults = cached,
@@ -74,7 +74,7 @@ class BbmViewModelCoordinateResolveTest {
             .build()
         val offlineLocationRepo = LocationRepository(offlineClient)
 
-        val resolved = BbmViewModel.resolveCoordinateSmart(
+        val resolved = TripInputResolver.resolveCoordinateSmart(
             query = "Bandara APT Pranoto",
             existingCoord = null,
             cachedResults = emptyList(),
@@ -91,13 +91,13 @@ class BbmViewModelCoordinateResolveTest {
 
     @Test
     fun resolveCoordinateSmart_fallsBackToStaticDictionaryWhenSearchFails() = runBlocking {
-        val resolvedOrigin = BbmViewModel.resolveCoordinateSmart(
+        val resolvedOrigin = TripInputResolver.resolveCoordinateSmart(
             query = "Bontang",
             existingCoord = null,
             cachedResults = emptyList(),
             searchLocations = { throw IOException("Timeout") }
         )
-        val unknown = BbmViewModel.resolveCoordinateSmart(
+        val unknown = TripInputResolver.resolveCoordinateSmart(
             query = "Lokasi Tidak Dikenal XYZ",
             existingCoord = null,
             cachedResults = emptyList(),
@@ -111,17 +111,17 @@ class BbmViewModelCoordinateResolveTest {
 
     @Test
     fun resolveStaticCoordinate_onlyMatchesWholePlaceName() {
-        assertNotNull(BbmViewModel.resolveStaticCoordinate("Kota Balikpapan"))
-        assertEquals(-0.525, BbmViewModel.resolveStaticCoordinate("Samarinda Seberang")!!.lat, 0.0001)
-        assertNull(BbmViewModel.resolveStaticCoordinate("Jalan Balikpapan, Jakarta"))
-        assertNull(BbmViewModel.resolveStaticCoordinate(""))
+        assertNotNull(TripInputResolver.resolveStaticCoordinate("Kota Balikpapan"))
+        assertEquals(-0.525, TripInputResolver.resolveStaticCoordinate("Samarinda Seberang")!!.lat, 0.0001)
+        assertNull(TripInputResolver.resolveStaticCoordinate("Jalan Balikpapan, Jakarta"))
+        assertNull(TripInputResolver.resolveStaticCoordinate(""))
     }
 
     @Test
     fun resolveCoordinateSmart_propagatesCancellation() {
         assertThrows(CancellationException::class.java) {
             runBlocking {
-                BbmViewModel.resolveCoordinateSmart(
+                TripInputResolver.resolveCoordinateSmart(
                     query = "Bontang",
                     existingCoord = null,
                     cachedResults = emptyList(),
@@ -136,10 +136,10 @@ class BbmViewModelCoordinateResolveTest {
         val vehicle = VehicleModel("v", "HONDA BEAT", "Motor", BigDecimal("60"))
         val fuel = FuelModel("f", "PERTALITE", BigDecimal("10000"))
 
-        assertTrue(BbmViewModel.tripInputError(" ", "B", vehicle, fuel)!!.contains("lokasi awal"))
-        assertTrue(BbmViewModel.tripInputError("A", "", vehicle, fuel)!!.contains("lokasi tujuan"))
-        assertTrue(BbmViewModel.tripInputError("A", "B", null, fuel)!!.contains("kendaraan"))
-        assertTrue(BbmViewModel.tripInputError("A", "B", vehicle, null)!!.contains("BBM"))
-        assertNull(BbmViewModel.tripInputError("A", "B", vehicle, fuel))
+        assertTrue(TripInputResolver.tripInputError(" ", "B", vehicle, fuel)!!.contains("lokasi awal"))
+        assertTrue(TripInputResolver.tripInputError("A", "", vehicle, fuel)!!.contains("lokasi tujuan"))
+        assertTrue(TripInputResolver.tripInputError("A", "B", null, fuel)!!.contains("kendaraan"))
+        assertTrue(TripInputResolver.tripInputError("A", "B", vehicle, null)!!.contains("BBM"))
+        assertNull(TripInputResolver.tripInputError("A", "B", vehicle, fuel))
     }
 }

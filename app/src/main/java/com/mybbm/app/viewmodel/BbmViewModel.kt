@@ -2,19 +2,18 @@ package com.mybbm.app.viewmodel
 
 import android.app.Application
 import android.content.Context
+import android.os.Bundle
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
-import com.mybbm.app.R
 import com.mybbm.app.data.local.WalkthroughPreferences
 import com.mybbm.app.data.local.database.AppDatabase
-import com.mybbm.app.data.local.entity.BbmKustomEntity
-import com.mybbm.app.data.local.entity.KendaraanKustomEntity
-import com.mybbm.app.data.local.entity.RiwayatEntity
-import com.mybbm.app.data.local.seed.OfflineSeedHelper
+import com.mybbm.app.data.local.entity.toFuelModel
+import com.mybbm.app.data.local.entity.toHistoryModel
+import com.mybbm.app.data.local.entity.toVehicleModel
 import com.mybbm.app.data.remote.location.LocationRepository
 import com.mybbm.app.data.remote.routing.OsrmRouteRepository
 import com.mybbm.app.data.remote.spbu.SpbuRepository
-import com.mybbm.app.data.remote.supabase.SupabaseDefaultRepository
 import com.mybbm.app.domain.engine.HaversineUtil
 import com.mybbm.app.domain.model.CalculationResult
 import com.mybbm.app.domain.model.FuelModel
@@ -25,48 +24,26 @@ import com.mybbm.app.domain.model.SearchSuggestionItem
 import com.mybbm.app.domain.model.VehicleModel
 import com.mybbm.app.domain.usecase.HitungBiayaUseCase
 import com.mybbm.app.util.DeviceLocationHelper
-import com.mybbm.app.util.FuelIconResolver
 import com.mybbm.app.widget.TripCalculatorWidgetProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
-import java.util.UUID
 
-enum class AppScreen {
-    SPLASH,
-    HOME,
-    RESULT,
-    SETTINGS,
-    ABOUT,
-    VEHICLES,
-    FUELS,
-    HISTORI
-}
-
-enum class MapPickMode {
-    NONE,
-    ORIGIN,
-    DESTINATION
-}
-
-class BbmViewModel(application: Application) : AndroidViewModel(application) {
+class BbmViewModel(
+    application: Application,
+    private val savedStateHandle: SavedStateHandle
+) : AndroidViewModel(application) {
 
     // 1. Offline Storage (Room Database - Cache Supabase + Data Pengguna)
     private val db = AppDatabase.getInstance(application)
@@ -74,33 +51,18 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
     private val bbmKustomDao = db.bbmKustomDao()
     private val riwayatDao = db.riwayatDao()
 
-    // 2. Online Repository (Supabase Realtime Hybrid Cache)
-    private val supabaseDefaultRepository = SupabaseDefaultRepository()
-
     // Layanan remote & domain lainnya
     private val hitungBiayaUseCase = HitungBiayaUseCase()
     private val locationRepository = LocationRepository()
     private val osrmRouteRepository = OsrmRouteRepository()
     private val spbuRepository = SpbuRepository()
 
-    // Location Autocomplete Search State
-    private val _locationQueryFlow = MutableStateFlow("")
-    private val _searchResults = MutableStateFlow<List<LocationSearchResult>>(emptyList())
-    val searchResults: StateFlow<List<LocationSearchResult>> = _searchResults.asStateFlow()
-
-    // State tunggal penampung seluruh hasil saran autocomplete (Lokasi, Kendaraan, atau BBM)
-    private val _activeSearchList = MutableStateFlow<List<SearchSuggestionItem>>(emptyList())
-    val activeSearchList: StateFlow<List<SearchSuggestionItem>> = _activeSearchList.asStateFlow()
-
-    private val _isSearchingLocation = MutableStateFlow(false)
-    val isSearchingLocation: StateFlow<Boolean> = _isSearchingLocation.asStateFlow()
-
     private val _isDetectingLocation = MutableStateFlow(false)
     val isDetectingLocation: StateFlow<Boolean> = _isDetectingLocation.asStateFlow()
 
     // Navigation State
-    private val _currentScreen = MutableStateFlow(AppScreen.SPLASH)
-    val currentScreen: StateFlow<AppScreen> = _currentScreen.asStateFlow()
+    private val navigator = ScreenNavigator()
+    val currentScreen: StateFlow<AppScreen> = navigator.currentScreen
 
     // App Walkthrough State (muncul 1x pada pemakaian pertama)
     private val _showWalkthrough = MutableStateFlow(false)
@@ -175,6 +137,7 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
     private var originResolveJob: Job? = null
     private var destResolveJob: Job? = null
     private var calculationJob: Job? = null
+    private var restoreJob: Job? = null
 
     // True selama lokasi dari form sedang dicari sebelum layar hasil dibuka
     private val _isCalculating = MutableStateFlow(false)
@@ -192,21 +155,6 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
     // Toast message
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
-
-    // Dialog state
-    val showAddVehicleDialog = MutableStateFlow(false)
-    val showEditVehicleDialog = MutableStateFlow(false)
-    val showDeleteVehicleDialog = MutableStateFlow(false)
-    val vehicleToEditOrDelete = MutableStateFlow<VehicleModel?>(null)
-
-    val showAddFuelDialog = MutableStateFlow(false)
-    val showEditFuelDialog = MutableStateFlow(false)
-    val showDeleteFuelDialog = MutableStateFlow(false)
-    val fuelToEditOrDelete = MutableStateFlow<FuelModel?>(null)
-
-    val showDeleteHistoryDialog = MutableStateFlow(false)
-    val historyToDelete = MutableStateFlow<HistoryModel?>(null)
-    val showDeleteAllHistoryDialog = MutableStateFlow(false)
 
     // Map Location Picker Mode State
     private val _mapPickMode = MutableStateFlow(MapPickMode.NONE)
@@ -253,44 +201,17 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // 3. Flow Data Kendaraan dari Room Database (Cache Supabase + Kustom Pengguna)
+    // 2. Flow Data Kendaraan dari Room Database (Cache Supabase + Kustom Pengguna)
     val vehicles: StateFlow<List<VehicleModel>> = kendaraanKustomDao.getAllKendaraan()
         .map { list ->
-            list.map {
-                VehicleModel(
-                    id = it.id,
-                    name = it.nama,
-                    type = it.tipe,
-                    fuelEfficiency = BigDecimal.valueOf(it.rasioKonsumsi),
-                    isDefault = it.isDefault
-                )
-            }
+            list.map { it.toVehicleModel() }
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    // 4. Flow Data Jenis BBM dari Room Database (Cache Supabase + Kustom Pengguna)
+    // 3. Flow Data Jenis BBM dari Room Database (Cache Supabase + Kustom Pengguna)
     val fuels: StateFlow<List<FuelModel>> = bbmKustomDao.getAllBbm()
         .map { list ->
-            list.map {
-                val iconRes = FuelIconResolver.resolveIcon(it.nama)
-                val colorHex = it.warnaHex ?: when {
-                    it.nama.contains("PERTALITE", ignoreCase = true) -> "#10B981"
-                    it.nama.contains("TURBO", ignoreCase = true) -> "#EF4444"
-                    it.nama.contains("PERTAMAX", ignoreCase = true) -> "#7542EF"
-                    it.nama.contains("BIOSOLAR", ignoreCase = true) || it.nama.contains("SOLAR", ignoreCase = true) -> "#4B5563"
-                    it.nama.contains("DEXLITE", ignoreCase = true) -> "#059669"
-                    it.nama.contains("PERTAMINA DEX", ignoreCase = true) -> "#2563EB"
-                    else -> "#7542EF"
-                }
-                FuelModel(
-                    id = it.id,
-                    name = it.nama,
-                    pricePerLiter = BigDecimal.valueOf(it.harga),
-                    iconResId = iconRes,
-                    colorHex = colorHex,
-                    isDefault = it.isDefault
-                )
-            }
+            list.map { it.toFuelModel() }
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -298,116 +219,97 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
     val histories: StateFlow<List<HistoryModel>> = riwayatDao.getAllRiwayat()
         .map { list ->
             val sdf = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("id", "ID"))
-            list.map {
-                HistoryModel(
-                    id = it.id,
-                    origin = it.lokasiAsal,
-                    destination = it.lokasiTujuan,
-                    distanceKm = BigDecimal.valueOf(it.jarakKm),
-                    totalCost = BigDecimal.valueOf(it.totalBiaya),
-                    totalLiters = BigDecimal.valueOf(it.totalLiter),
-                    fuelName = it.namaBbm,
-                    vehicleName = it.namaKendaraan,
-                    formattedDate = sdf.format(Date(it.timestamp)),
-                    originLat = it.originLat,
-                    originLng = it.originLng,
-                    destLat = it.destLat,
-                    destLng = it.destLng
-                )
-            }
+            list.map { it.toHistoryModel(sdf) }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    // Saran autocomplete (Lokasi, Kendaraan, atau BBM)
+    private val suggestionSearch = SuggestionSearch(
+        scope = viewModelScope,
+        locationRepository = locationRepository,
+        vehicles = vehicles,
+        fuels = fuels,
+        selectedVehicle = selectedVehicle,
+        selectedFuel = selectedFuel
+    )
+    val searchResults: StateFlow<List<LocationSearchResult>> = suggestionSearch.searchResults
+    val activeSearchList: StateFlow<List<SearchSuggestionItem>> = suggestionSearch.activeSearchList
+    val isSearchingLocation: StateFlow<Boolean> = suggestionSearch.isSearchingLocation
+
+    // CRUD data pengguna & dialog state
+    private val userDataEditor = UserDataEditor(
+        scope = viewModelScope,
+        kendaraanKustomDao = kendaraanKustomDao,
+        bbmKustomDao = bbmKustomDao,
+        riwayatDao = riwayatDao,
+        fuels = fuels,
+        selectedVehicle = _selectedVehicle,
+        selectedFuel = _selectedFuel,
+        showToast = this::showToast
+    )
+    val showAddVehicleDialog: MutableStateFlow<Boolean> = userDataEditor.showAddVehicleDialog
+    val showEditVehicleDialog: MutableStateFlow<Boolean> = userDataEditor.showEditVehicleDialog
+    val showDeleteVehicleDialog: MutableStateFlow<Boolean> = userDataEditor.showDeleteVehicleDialog
+    val vehicleToEditOrDelete: MutableStateFlow<VehicleModel?> = userDataEditor.vehicleToEditOrDelete
+
+    val showAddFuelDialog: MutableStateFlow<Boolean> = userDataEditor.showAddFuelDialog
+    val showEditFuelDialog: MutableStateFlow<Boolean> = userDataEditor.showEditFuelDialog
+    val showDeleteFuelDialog: MutableStateFlow<Boolean> = userDataEditor.showDeleteFuelDialog
+    val fuelToEditOrDelete: MutableStateFlow<FuelModel?> = userDataEditor.fuelToEditOrDelete
+
+    val showDeleteHistoryDialog: MutableStateFlow<Boolean> = userDataEditor.showDeleteHistoryDialog
+    val historyToDelete: MutableStateFlow<HistoryModel?> = userDataEditor.historyToDelete
+    val showDeleteAllHistoryDialog: MutableStateFlow<Boolean> = userDataEditor.showDeleteAllHistoryDialog
+
+    // Data bawaan (seed lokal + Supabase)
+    private val defaultDataLoader = DefaultDataLoader(
+        scope = viewModelScope,
+        context = application,
+        kendaraanKustomDao = kendaraanKustomDao,
+        bbmKustomDao = bbmKustomDao
+    )
+
     init {
+        restoreTripForm()
+        savedStateHandle.setSavedStateProvider(KEY_TRIP_FORM) { currentTripForm().toBundle() }
         loadDefaultDatasetsFromSupabase()
-        setupLocationSearchFlow()
+        suggestionSearch.start()
     }
 
-    @OptIn(FlowPreview::class)
-    private fun setupLocationSearchFlow() {
-        viewModelScope.launch {
-            _locationQueryFlow
-                .debounce(500L)
-                .distinctUntilChanged()
-                .collectLatest { query ->
-                    val trimmed = query.trim()
-                    if (trimmed.length < 2) {
-                        _searchResults.value = emptyList()
-                        _activeSearchList.value = _activeSearchList.value.filterNot { it is SearchSuggestionItem.Location }
-                        _isSearchingLocation.value = false
-                    } else {
-                        _isSearchingLocation.value = true
-                        try {
-                            val results = locationRepository.searchLocation(trimmed)
-                            if (_locationQueryFlow.value.trim().length >= 2) {
-                                _searchResults.value = results
-                                _activeSearchList.value = _activeSearchList.value.filterNot { it is SearchSuggestionItem.Location } + results.map { SearchSuggestionItem.Location(it) }
-                            }
-                        } catch (e: Exception) {
-                            _searchResults.value = emptyList()
-                            _activeSearchList.value = _activeSearchList.value.filterNot { it is SearchSuggestionItem.Location }
-                        } finally {
-                            _isSearchingLocation.value = false
-                        }
-                    }
-                }
+    private fun currentTripForm() = TripFormSnapshot(
+        origin = _origin.value,
+        destination = _destination.value,
+        originCoord = _originCoord.value,
+        destinationCoord = _destinationCoord.value,
+        vehicleId = _selectedVehicle.value?.id,
+        fuelId = _selectedFuel.value?.id,
+        passedSplash = currentScreen.value != AppScreen.SPLASH
+    )
+
+    /** Mengembalikan isian form jika Android sempat menutup aplikasi di latar belakang. */
+    private fun restoreTripForm() {
+        val saved = savedStateHandle.get<Bundle>(KEY_TRIP_FORM)?.let(TripFormSnapshot::fromBundle) ?: return
+        _origin.value = saved.origin
+        _destination.value = saved.destination
+        _originCoord.value = saved.originCoord
+        _destinationCoord.value = saved.destinationCoord
+        // Hasil hitungan tidak ikut disimpan, jadi layar mana pun kembali ke beranda dengan form terisi
+        if (saved.passedSplash) navigator.restoreScreen(AppScreen.HOME)
+
+        restoreJob = viewModelScope.launch {
+            val vehicle = kendaraanKustomDao.getAllKendaraanList().find { it.id == saved.vehicleId }
+            val fuel = bbmKustomDao.getAllBbmList().find { it.id == saved.fuelId }
+            if (_selectedVehicle.value == null) _selectedVehicle.value = vehicle?.toVehicleModel()
+            if (_selectedFuel.value == null) _selectedFuel.value = fuel?.toFuelModel()
         }
+        checkAndCalculateOsrmRoute()
     }
 
-    /**
-     * Mengambil data riil dari Supabase (tabel `kendaraan` dan `harga_bbm`)
-     * dan menyimpannya ke cache lokal Room Database.
-     * Jika database lokal masih kosong (pertama kali install / offline / Supabase tidak tersedia),
-     * langsung mengisi seed lokal dari [OfflineSeedHelper] (`assets/seed_reference.json` + 10 kendaraan populer)
-     * agar aplikasi langsung siap pakai secara offline.
-     */
-    fun loadDefaultDatasetsFromSupabase() {
-        viewModelScope.launch(Dispatchers.IO) {
-            // 1. Offline-First: isi segera jika Room masih kosong agar pengguna tidak menunggu jaringan
-            ensureLocalSeedDataPresent()
+    /** Mengisi seed lokal bila Room masih kosong, lalu menyinkronkan data bawaan dari Supabase. */
+    fun loadDefaultDatasetsFromSupabase() = defaultDataLoader.load()
 
-            // 2. Coba sinkronisasi online dari Supabase (mengganti data is_default = 1 bila berhasil)
-            try {
-                supabaseDefaultRepository.syncKendaraan(kendaraanKustomDao)
-                supabaseDefaultRepository.syncBbm(bbmKustomDao)
-            } catch (e: Exception) {
-                android.util.Log.e("BbmViewModel", "Gagal sinkronisasi data dari Supabase: ${e.message}", e)
-            }
+    fun navigateTo(screen: AppScreen) = navigator.navigateTo(screen)
 
-            // 3. Fallback defensif: pastikan database tidak pernah kosong setelah upaya sinkronisasi
-            ensureLocalSeedDataPresent()
-        }
-    }
-
-    private suspend fun ensureLocalSeedDataPresent() {
-        try {
-            if (kendaraanKustomDao.getAllKendaraanList().isEmpty()) {
-                kendaraanKustomDao.insertAll(OfflineSeedHelper.getDefaultVehicles())
-            }
-            if (bbmKustomDao.getAllBbmList().isEmpty()) {
-                bbmKustomDao.insertAll(OfflineSeedHelper.getDefaultFuels(getApplication()))
-            }
-        } catch (e: Exception) {
-            android.util.Log.e("BbmViewModel", "Gagal memuat seed lokal offline: ${e.message}", e)
-        }
-    }
-
-    private val screenBackStack = mutableListOf<AppScreen>()
-
-    fun navigateTo(screen: AppScreen) {
-        if (_currentScreen.value != screen) {
-            screenBackStack.add(_currentScreen.value)
-            _currentScreen.value = screen
-        }
-    }
-
-    fun navigateBack() {
-        if (screenBackStack.isNotEmpty()) {
-            val prev = screenBackStack.removeAt(screenBackStack.size - 1)
-            _currentScreen.value = prev
-        } else {
-            _currentScreen.value = AppScreen.HOME
-        }
-    }
+    fun navigateBack() = navigator.navigateBack()
 
     /**
      * Mengosongkan seluruh form input kalkulasi perjalanan (Lokasi Awal, Lokasi Tujuan,
@@ -415,6 +317,7 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
      * memulai dari awal saat kembali ke beranda.
      */
     fun resetTripForm() {
+        restoreJob?.cancel()
         cancelCalculation()
         spbuFetchJob?.cancel()
         originResolveJob?.cancel()
@@ -428,9 +331,7 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
         _routePoints.value = emptyList()
         _estimatedDistanceKm.value = null
         _calculationResult.value = null
-        _searchResults.value = emptyList()
-        _activeSearchList.value = emptyList()
-        _isSearchingLocation.value = false
+        suggestionSearch.reset()
         _isDetectingLocation.value = false
         _resultMapCenter.value = null
         _resultMapZoom.value = null
@@ -456,7 +357,7 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
             updateRoutePreview()
             return
         }
-        val cachedSnapshot = _searchResults.value
+        val cachedSnapshot = searchResults.value
         originResolveJob = viewModelScope.launch {
             val resolved = resolveCoordinateSmart(
                 query = trimmed,
@@ -525,7 +426,7 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
             updateRoutePreview()
             return
         }
-        val cachedSnapshot = _searchResults.value
+        val cachedSnapshot = searchResults.value
         destResolveJob = viewModelScope.launch {
             val resolved = resolveCoordinateSmart(
                 query = trimmed,
@@ -618,53 +519,19 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * Memanggil pencarian lokasi ke OpenStreetMap Nominatim API menggunakan Flow debounce 500ms.
      */
-    fun searchLocation(query: String) {
-        _locationQueryFlow.value = query
-    }
+    fun searchLocation(query: String) = suggestionSearch.searchLocation(query)
 
     /**
      * Memfilter daftar kendaraan lokal dan mengisi state tunggal `activeSearchList`.
      */
-    fun filterVehicles(query: String) {
-        _locationQueryFlow.value = ""
-        _isSearchingLocation.value = false
-        val allVehicles = vehicles.value
-        val trimmed = query.trim()
-        val filtered = if (trimmed.isBlank() || trimmed.equals(_selectedVehicle.value?.name, ignoreCase = true)) {
-            allVehicles
-        } else {
-            allVehicles.filter {
-                it.name.contains(trimmed, ignoreCase = true) ||
-                it.type.contains(trimmed, ignoreCase = true)
-            }
-        }
-        _activeSearchList.value = filtered.map { SearchSuggestionItem.Vehicle(it) }
-    }
+    fun filterVehicles(query: String) = suggestionSearch.filterVehicles(query)
 
     /**
      * Memfilter daftar jenis BBM lokal dan mengisi state tunggal `activeSearchList`.
      */
-    fun filterFuels(query: String) {
-        _locationQueryFlow.value = ""
-        _isSearchingLocation.value = false
-        val allFuels = fuels.value
-        val trimmed = query.trim()
-        val filtered = if (trimmed.isBlank() || trimmed.equals(_selectedFuel.value?.name, ignoreCase = true)) {
-            allFuels
-        } else {
-            allFuels.filter {
-                it.name.contains(trimmed, ignoreCase = true)
-            }
-        }
-        _activeSearchList.value = filtered.map { SearchSuggestionItem.Fuel(it) }
-    }
+    fun filterFuels(query: String) = suggestionSearch.filterFuels(query)
 
-    fun clearSearchResults() {
-        _locationQueryFlow.value = ""
-        _searchResults.value = emptyList()
-        _activeSearchList.value = _activeSearchList.value.filterNot { it is SearchSuggestionItem.Location }
-        _isSearchingLocation.value = false
-    }
+    fun clearSearchResults() = suggestionSearch.clearSearchResults()
 
     /**
      * Menghitung rute & jarak OSRM secara otomatis jika koordinat asal & tujuan telah lengkap.
@@ -716,8 +583,8 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun resolveCoordinateSmart(
         query: String,
         existingCoord: LatLng?,
-        cachedResults: List<LocationSearchResult> = _searchResults.value
-    ): LatLng? = resolveCoordinateSmart(
+        cachedResults: List<LocationSearchResult> = searchResults.value
+    ): LatLng? = TripInputResolver.resolveCoordinateSmart(
         query = query,
         existingCoord = existingCoord,
         cachedResults = cachedResults,
@@ -736,7 +603,7 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
 
         val vehicle = _selectedVehicle.value
         val fuel = _selectedFuel.value
-        val inputError = tripInputError(_origin.value, _destination.value, vehicle, fuel)
+        val inputError = TripInputResolver.tripInputError(_origin.value, _destination.value, vehicle, fuel)
         if (inputError != null || vehicle == null || fuel == null) {
             inputError?.let { showToast(it) }
             return
@@ -746,7 +613,7 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
         val destQuery = _destination.value
         val existingOriginCoord = _originCoord.value
         val existingDestCoord = _destinationCoord.value
-        val cachedSnapshot = _searchResults.value
+        val cachedSnapshot = searchResults.value
 
         originResolveJob?.cancel()
         destResolveJob?.cancel()
@@ -762,17 +629,17 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
             _isCalculating.value = false
 
             // Abaikan jika pengguna sudah pindah layar atau mengubah form selama pencarian
-            val formUnchanged = _currentScreen.value == AppScreen.HOME &&
+            val formUnchanged = currentScreen.value == AppScreen.HOME &&
                 _origin.value == originQuery && _destination.value == destQuery &&
                 _selectedVehicle.value == vehicle && _selectedFuel.value == fuel
             if (!formUnchanged) return@launch
 
             if (originCoord == null) {
-                showToast(locationNotFoundMessage("awal"))
+                showToast(TripInputResolver.locationNotFoundMessage("awal"))
                 return@launch
             }
             if (destCoord == null) {
-                showToast(locationNotFoundMessage("tujuan"))
+                showToast(TripInputResolver.locationNotFoundMessage("tujuan"))
                 return@launch
             }
             _originCoord.value = originCoord
@@ -790,56 +657,14 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
 
             _routePoints.value = output.polylinePoints
 
-            val result = CalculationResult(
-                originName = originQuery,
-                destinationName = destQuery,
-                vehicleName = vehicle.name,
-                fuelType = fuel.name,
-                fuelEfficiency = vehicle.fuelEfficiency,
-                pricePerLiter = fuel.pricePerLiter,
-                distanceKm = output.distanceKm,
-                totalLiters = output.totalLiters,
-                totalCost = output.totalCost,
-                routePoints = output.polylinePoints,
-                nearbySpbu = emptyList(),
-                isFallback = output.isFallback,
-                isLoadingSpbu = true
-            )
+            val result = output.toCalculationResult(originQuery, destQuery, vehicle, fuel)
             _calculationResult.value = result
             TripCalculatorWidgetProvider.updateLatestTrip(getApplication(), result)
 
             // Simpan otomatis ke Room Riwayat (100% Offline) dengan koordinat presisi asli
-            val riwayat = RiwayatEntity(
-                id = UUID.randomUUID().toString(),
-                lokasiAsal = result.originName,
-                lokasiTujuan = result.destinationName,
-                jarakKm = output.distanceKm.toDouble(),
-                totalBiaya = output.totalCost.toDouble(),
-                timestamp = System.currentTimeMillis(),
-                totalLiter = output.totalLiters.toDouble(),
-                namaKendaraan = vehicle.name,
-                namaBbm = fuel.name,
-                originLat = originCoord.lat,
-                originLng = originCoord.lng,
-                destLat = destCoord.lat,
-                destLng = destCoord.lng
-            )
-            riwayatDao.insertRiwayat(riwayat)
+            riwayatDao.insertRiwayat(result.toRiwayatEntity(originCoord, destCoord))
 
-            // Mengambil daftar SPBU terdekat di sepanjang rute menggunakan SpbuRepository
-            spbuFetchJob = viewModelScope.launch(Dispatchers.IO) {
-                val realSpbuList = try {
-                    spbuRepository.getSpbuAlongRoute(output.polylinePoints)
-                } catch (_: Exception) {
-                    emptyList()
-                }
-                if (_calculationResult.value === result) {
-                    _calculationResult.value = result.copy(
-                        nearbySpbu = realSpbuList,
-                        isLoadingSpbu = false
-                    )
-                }
-            }
+            loadNearbySpbu(result)
         }
     }
 
@@ -848,6 +673,7 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
      * secara langsung di Result Screen.
      */
     fun selectHistoryItem(item: HistoryModel) {
+        restoreJob?.cancel()
         cancelCalculation()
         originResolveJob?.cancel()
         destResolveJob?.cancel()
@@ -895,250 +721,57 @@ class BbmViewModel(application: Application) : AndroidViewModel(application) {
             _routePoints.value = routePts
 
             // Gunakan 100% data historis asli untuk biaya dan jarak, dengan routePoints yang lengkap
-            val result = CalculationResult(
-                originName = item.origin.ifBlank { "Lokasi Asal" },
-                destinationName = item.destination.ifBlank { "Lokasi Tujuan" },
-                vehicleName = item.vehicleName,
-                fuelType = item.fuelName,
-                fuelEfficiency = matchingVehicle.fuelEfficiency,
-                pricePerLiter = matchingFuel.pricePerLiter,
-                distanceKm = item.distanceKm,
-                totalLiters = item.totalLiters,
-                totalCost = item.totalCost,
+            val result = item.toCalculationResult(
+                vehicle = matchingVehicle,
+                fuel = matchingFuel,
                 routePoints = routePts,
-                nearbySpbu = emptyList(),
-                isFallback = route?.isFallback ?: true,
-                isLoadingSpbu = true
+                isFallback = route?.isFallback ?: true
             )
             _calculationResult.value = result
 
-            spbuFetchJob = viewModelScope.launch(Dispatchers.IO) {
-                val realSpbuList = try {
-                    spbuRepository.getSpbuAlongRoute(routePts)
-                } catch (_: Exception) {
-                    emptyList()
-                }
-                if (_calculationResult.value === result) {
-                    _calculationResult.value = result.copy(
-                        nearbySpbu = realSpbuList,
-                        isLoadingSpbu = false
-                    )
-                }
+            loadNearbySpbu(result)
+        }
+    }
+
+    /** Mengambil daftar SPBU terdekat di sepanjang rute; diabaikan jika hasil di layar sudah berganti. */
+    private fun loadNearbySpbu(result: CalculationResult) {
+        spbuFetchJob = viewModelScope.launch(Dispatchers.IO) {
+            val realSpbuList = try {
+                spbuRepository.getSpbuAlongRoute(result.routePoints)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (_calculationResult.value === result) {
+                _calculationResult.value = result.copy(
+                    nearbySpbu = realSpbuList,
+                    isLoadingSpbu = false
+                )
             }
         }
     }
 
     // CRUD Vehicle (Room Database)
-    fun addVehicle(name: String, type: String, efficiency: BigDecimal) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val entity = KendaraanKustomEntity(
-                id = UUID.randomUUID().toString(),
-                nama = name.uppercase().trim(),
-                tipe = type,
-                rasioKonsumsi = efficiency.toDouble(),
-                isDefault = false
-            )
-            kendaraanKustomDao.insertKendaraan(entity)
-            _toastMessage.value = "Berhasil ditambahkan!"
-            showAddVehicleDialog.value = false
-        }
-    }
+    fun addVehicle(name: String, type: String, efficiency: BigDecimal) =
+        userDataEditor.addVehicle(name, type, efficiency)
 
-    fun updateVehicle(id: String, name: String, type: String, efficiency: BigDecimal) {
-        if (id.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val formattedName = name.uppercase().trim()
-            val entity = KendaraanKustomEntity(
-                id = id,
-                nama = formattedName,
-                tipe = type,
-                rasioKonsumsi = efficiency.toDouble(),
-                // Tandai sebagai data edit lokal pengguna agar tidak tertimpa saat sync Supabase
-                isDefault = false
-            )
-            kendaraanKustomDao.insertKendaraan(entity)
-            if (_selectedVehicle.value?.id == id) {
-                _selectedVehicle.value = VehicleModel(
-                    id = id,
-                    name = formattedName,
-                    type = type,
-                    fuelEfficiency = efficiency,
-                    isDefault = false
-                )
-            }
-            _toastMessage.value = "Berhasil disimpan!"
-            showEditVehicleDialog.value = false
-        }
-    }
+    fun updateVehicle(id: String, name: String, type: String, efficiency: BigDecimal) =
+        userDataEditor.updateVehicle(id, name, type, efficiency)
 
-    fun deleteVehicle(id: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            kendaraanKustomDao.deleteKendaraanById(id)
-            if (_selectedVehicle.value?.id == id) {
-                _selectedVehicle.value = null
-            }
-            _toastMessage.value = "Berhasil dihapus!"
-            showDeleteVehicleDialog.value = false
-        }
-    }
+    fun deleteVehicle(id: String) = userDataEditor.deleteVehicle(id)
 
     // CRUD Fuel (Room Database)
-    fun addFuel(name: String, price: BigDecimal) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val entity = BbmKustomEntity(
-                id = UUID.randomUUID().toString(),
-                nama = name.uppercase().trim(),
-                harga = price.toDouble(),
-                iconResId = FuelIconResolver.resolveIcon(name),
-                isDefault = false
-            )
-            bbmKustomDao.insertBbm(entity)
-            _toastMessage.value = "Berhasil ditambahkan!"
-            showAddFuelDialog.value = false
-        }
-    }
+    fun addFuel(name: String, price: BigDecimal) = userDataEditor.addFuel(name, price)
 
-    fun updateFuel(id: String, name: String, price: BigDecimal) {
-        if (id.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val existing = fuels.value.find { it.id == id }
-            val formattedName = name.uppercase().trim()
-            val iconRes = FuelIconResolver.resolveIcon(formattedName)
-            val entity = BbmKustomEntity(
-                id = id,
-                nama = formattedName,
-                harga = price.toDouble(),
-                iconResId = iconRes,
-                warnaHex = existing?.colorHex,
-                // Tandai sebagai data edit lokal pengguna agar tidak tertimpa saat sync Supabase
-                isDefault = false
-            )
-            bbmKustomDao.insertBbm(entity)
-            if (_selectedFuel.value?.id == id) {
-                _selectedFuel.value = FuelModel(
-                    id = id,
-                    name = formattedName,
-                    pricePerLiter = price,
-                    iconResId = iconRes,
-                    colorHex = existing?.colorHex,
-                    isDefault = false
-                )
-            }
-            _toastMessage.value = "Berhasil disimpan!"
-            showEditFuelDialog.value = false
-        }
-    }
+    fun updateFuel(id: String, name: String, price: BigDecimal) = userDataEditor.updateFuel(id, name, price)
 
-    fun deleteFuel(id: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            bbmKustomDao.deleteBbmById(id)
-            if (_selectedFuel.value?.id == id) {
-                _selectedFuel.value = null
-            }
-            _toastMessage.value = "Berhasil dihapus!"
-            showDeleteFuelDialog.value = false
-        }
-    }
+    fun deleteFuel(id: String) = userDataEditor.deleteFuel(id)
 
     // CRUD History (100% Offline via Room)
-    fun deleteHistory(id: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            riwayatDao.deleteRiwayatById(id)
-            _toastMessage.value = "Histori berhasil dihapus!"
-            showDeleteHistoryDialog.value = false
-        }
-    }
+    fun deleteHistory(id: String) = userDataEditor.deleteHistory(id)
 
-    fun confirmDeleteAllHistory() {
-        viewModelScope.launch(Dispatchers.IO) {
-            riwayatDao.deleteAllRiwayat()
-            _toastMessage.value = "Semua riwayat berhasil dihapus!"
-            showDeleteAllHistoryDialog.value = false
-        }
-    }
+    fun confirmDeleteAllHistory() = userDataEditor.confirmDeleteAllHistory()
 
-    companion object {
-        // Kamus koordinat kota dan titik penting di Kalimantan Timur
-        private val locationCoordinates = mapOf(
-            "polnes" to LatLng(-0.536500, 117.128500),
-            "politeknik negeri samarinda" to LatLng(-0.536500, 117.128500),
-            "samarinda" to LatLng(-0.502106, 117.153709),
-            "samarinda seberang" to LatLng(-0.525000, 117.123000),
-            "big mall" to LatLng(-0.520556, 117.120556),
-            "jembatan mahakam" to LatLng(-0.518889, 117.128611),
-            "unmul" to LatLng(-0.468889, 117.156111),
-            "universitas mulawarman" to LatLng(-0.468889, 117.156111),
-            "balikpapan" to LatLng(-1.265386, 116.831200),
-            "bsb" to LatLng(-1.278333, 116.858333),
-            "balikpapan superblock" to LatLng(-1.278333, 116.858333),
-            "pantai manggar" to LatLng(-1.218889, 116.981944),
-            "bandara sepinggan" to LatLng(-1.268333, 116.894444),
-            "bontang" to LatLng(0.133333, 117.500000),
-            "tenggarong" to LatLng(-0.416667, 116.983333),
-            "penajam" to LatLng(-1.328333, 116.758333)
-        )
-
-        /** Mengembalikan null jika nama tidak persis ada di kamus, agar lokasi tidak ditebak. */
-        internal fun resolveStaticCoordinate(input: String): LatLng? {
-            val clean = input.trim().lowercase(Locale.ROOT).removePrefix("kota ").trim()
-            return locationCoordinates[clean]
-        }
-
-        /** Pesan untuk input pertama yang belum valid, atau null jika form siap dihitung. */
-        internal fun tripInputError(
-            origin: String,
-            destination: String,
-            vehicle: VehicleModel?,
-            fuel: FuelModel?
-        ): String? = when {
-            origin.isBlank() -> "Silakan tentukan lokasi awal terlebih dahulu"
-            destination.isBlank() -> "Silakan tentukan lokasi tujuan terlebih dahulu"
-            vehicle == null -> "Silakan pilih kendaraan dari daftar"
-            fuel == null -> "Silakan pilih jenis BBM dari daftar"
-            else -> null
-        }
-
-        internal fun locationNotFoundMessage(field: String): String =
-            "Lokasi $field tidak ditemukan. Periksa ejaan atau koneksi internet."
-
-        internal suspend fun resolveCoordinateSmart(
-            query: String,
-            existingCoord: LatLng?,
-            cachedResults: List<LocationSearchResult>,
-            searchLocations: suspend (String) -> List<LocationSearchResult>
-        ): LatLng? {
-            if (existingCoord != null) return existingCoord
-
-            val trimmed = query.trim()
-            if (trimmed.isNotEmpty()) {
-                // 1. Cocokkan terlebih dahulu dengan hasil pencarian autocomplete terakhir (exact lalu substring)
-                val cachedMatch = cachedResults.firstOrNull { item ->
-                    item.title.equals(trimmed, ignoreCase = true) ||
-                        item.name.equals(trimmed, ignoreCase = true)
-                } ?: cachedResults.firstOrNull { item ->
-                    item.title.contains(trimmed, ignoreCase = true) ||
-                        item.name.contains(trimmed, ignoreCase = true) ||
-                        item.displayName.contains(trimmed, ignoreCase = true)
-                }
-                if (cachedMatch != null) {
-                    return LatLng(cachedMatch.lat, cachedMatch.lon)
-                }
-
-                // 2. Auto-resolve via LocationRepository (Nominatim online / KNOWN_LANDMARKS offline)
-                val searched = try {
-                    searchLocations(trimmed).firstOrNull()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    null
-                }
-                if (searched != null) {
-                    return LatLng(searched.lat, searched.lon)
-                }
-            }
-
-            // 3. Fallback ke kamus koordinat statis Kalimantan Timur
-            return resolveStaticCoordinate(trimmed)
-        }
+    private companion object {
+        const val KEY_TRIP_FORM = "trip_form"
     }
 }

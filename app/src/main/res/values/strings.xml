@@ -5,6 +5,7 @@
     <string name="widget_empty_label">KALKULATOR RUTE</string>
     <string name="widget_empty_destination">Mau pergi ke mana?</string>
     <string name="widget_empty_origin">Mulai hitung estimasi jarak dan biaya BBM</string>
+    <string name="widget_cost_label">Estimasi BBM</string>
     <string name="widget_empty_cost">—</string>
     <string name="widget_empty_distance">Rute baru</string>
     <string name="widget_empty_action">Hitung rute  →</string>
